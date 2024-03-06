@@ -1173,6 +1173,21 @@ Indexed by `(+ (* case 16) + triangle)`.")
      ))
   "Ambiguous triangle cases.")
 
+(declaim (ftype (function ((simple-array double-float (*)) mesh:uniform-mesh double-float)
+                          (values (simple-array double-float (*))
+                                  (simple-array array-index (*)) &optional))
+                polygonize/rgmc))
+(defun polygonize/rgmc (field grid isovalue)
+  (declare (optimize speed))
+  (let ((points (make-array 0 :element-type 'double-float :adjustable t :fill-pointer 0))
+        (triangles (make-array 0 :element-type 'array-index :adjustable t :fill-pointer 0))
+        (origin (mesh:origin grid))
+        (spacing (mesh:spacing grid))
+        (dimensions (mesh:dimensions grid)))
+    (declare ((simple-array double-float (3)) origin spacing)
+             ((simple-array array-length (3)) dimensions))
+    (values (copy-seq points) (copy-seq triangles))))
+
 ;;;* Marching cubes
 ;;;
 ;;; Originally written in C++ by Thomas Lewiner in 2009 [1,2], improved
