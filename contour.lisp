@@ -24,6 +24,76 @@ See @CESOGEN-CONTOUR.")
   (contour function))
 
 ;;;* Implementation
+;;;** Helpers
+
+;;; TODO: Check that the results are similar to central difference.
+(declaim (ftype (function (mesh:uniform-mesh (simple-array double-float (*)))
+                          (values (simple-array double-float (*)) &optional))
+                field-gradient))
+(defun field-gradient (grid field)
+  "Compute the gradient of FIELD."
+  (declare (optimize speed))
+  (let ((spacing (mesh:spacing grid))
+        (dimensions (mesh:dimensions grid))
+        (gradient (make-array (* 3 (length field)) :element-type 'double-float)))
+    (declare ((simple-array double-float (3)) spacing)
+             ((simple-array array-length (3)) dimensions))
+    (let* ((nc (aref dimensions 0))
+           (nr (aref dimensions 1))
+           (ns (aref dimensions 2))
+           (nc*nr (* nc nr))
+           (sc (aref spacing 0))
+           (sr (aref spacing 1))
+           (ss (aref spacing 2))
+           (fi 0)
+           (gi 0))
+      (declare (array-index nc*nr fi gi))
+      (symbol-macrolet ((hc 1)
+                        (hr nc)
+                        (hs nc*nr))
+        (loop for s below (aref dimensions 2) for central-s = (< 0 s (1- ns)) do
+          (loop for r below (aref dimensions 1) for central-r = (< 0 r (1- nr)) do
+            (loop for c below (aref dimensions 0) for central-c = (< 0 c (1- nc)) do
+              (cond
+                ;; Tetrahedron technique, described by Inigo Quilez [1]
+                ;; with a short snippet of GLSL which calculates the
+                ;; normal of an SDF at a point.
+                ;; Here it is expanded.
+                ;;
+                ;; We do not actually save two function calls here
+                ;; compared to central differences because the field is
+                ;; precomputed.
+                ;;
+                ;; [1]: https://iquilezles.org/articles/normalsSDF/
+                ((and central-c central-r central-s)
+                 (let ((f1 (aref field (+ fi (+ hc) (- hr) (- hs))))
+                       (f2 (aref field (+ fi (- hc) (- hr) (+ hs))))
+                       (f3 (aref field (+ fi (- hc) (+ hr) (- hs))))
+                       (f4 (aref field (+ fi (+ hc) (+ hr) (+ hs)))))
+                   (setf (aref gradient (+ gi 0)) (* 1/4 (+ (+ f1) (- f2) (- f3) (+ f4)))
+                         (aref gradient (+ gi 1)) (* 1/4 (+ (- f1) (- f2) (+ f3) (+ f4)))
+                         (aref gradient (+ gi 2)) (* 1/4 (+ (- f1) (+ f2) (- f3) (+ f4))))))
+                ;; Standard finite differences
+                (t
+                 (labels ((difference-aux (forward-step backward-step)
+                            (- (aref field (+ fi forward-step))
+                               (aref field (- fi backward-step))))
+                          (difference (coord-offset central step spacing)
+                            (cond (central
+                                   (/ (difference-aux step step) (* 2 spacing)))
+                                  ((<= coord-offset 0)
+                                   (/ (difference-aux step 0) spacing))
+                                  (t
+                                   (/ (difference-aux 0 step) spacing)))))
+                   (declare (inline difference-aux difference))
+                   (setf (aref gradient (+ gi 0)) (difference c central-c hc sc)
+                         (aref gradient (+ gi 1)) (difference r central-r hr sr)
+                         (aref gradient (+ gi 2)) (difference s central-s hs ss)))))
+              (incf fi)
+              (incf gi 3))))))
+    gradient))
+
+;;;** Contouring
 
 (declaim (ftype (function (mesh:uniform-mesh (or function vector))
                           (values mesh:triangle-mesh &optional))
