@@ -93,6 +93,30 @@ See @CESOGEN-CONTOUR.")
               (incf gi 3))))))
     gradient))
 
+#+(or)                                  ; DEBUG
+(let* ((mesh (mesh:make-uniform-mesh #(0 0 0 1 1 1) :spacing #(4d-1 4d-1 4d-1)))
+       (origin (mesh:origin mesh))
+       (spacing (mesh:spacing mesh))
+       (dimensions (mesh:dimensions mesh))
+       (field (make-array (* (aref dimensions 0)
+                             (aref dimensions 1)
+                             (aref dimensions 2))
+                          :element-type 'double-float)))
+  (let ((point (make-array 3 :element-type 'double-float))
+        (i 0))
+    (setf (aref point 2) (aref origin 2))
+    (loop repeat (aref dimensions 2) do
+      (setf (aref point 1) (aref origin 1))
+      (loop repeat (aref dimensions 1) do
+        (setf (aref point 0) (aref origin 0))
+        (loop repeat (aref dimensions 0) do
+          (setf (aref field i) (funcall #'cesogen/fields:gyroid point))
+          (incf i)
+          (incf (aref point 0) (aref spacing 0)))
+        (incf (aref point 1) (aref spacing 1)))
+      (incf (aref point 2) (aref spacing 2))))
+  (field-gradient mesh field))
+
 ;;;** Contouring
 
 (declaim (ftype (function (mesh:uniform-mesh (or function vector))
