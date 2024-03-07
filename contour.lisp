@@ -1270,19 +1270,53 @@ Indexed by `(+ (* case 16) + triangle)`.")
   :test 'equalp
   :documentation "Ambiguous triangle cases.")
 
-(declaim (ftype (function ((simple-array double-float (*)) mesh:uniform-mesh double-float)
+(declaim (ftype (function ((simple-array double-float (*))
+                           mesh:uniform-mesh
+                           double-float
+                           &key (:gradient (or null (simple-array double-float (*)))))
                           (values (simple-array double-float (*))
                                   (simple-array array-index (*)) &optional))
                 polygonize/rgmc))
-(defun polygonize/rgmc (field grid isovalue)
-  (declare (optimize speed))
-  (let ((points (make-array 0 :element-type 'double-float :adjustable t :fill-pointer 0))
+(defun polygonize/rgmc (field grid isovalue &key gradient)
+  (declare (optimize speed)
+           ((simple-array double-float (*)) field))
+  (let ((gradient (if (null gradient) (field-gradient grid field) gradient))
+        (points (make-array 0 :element-type 'double-float :adjustable t :fill-pointer 0))
         (triangles (make-array 0 :element-type 'array-index :adjustable t :fill-pointer 0))
         (origin (mesh:origin grid))
         (spacing (mesh:spacing grid))
         (dimensions (mesh:dimensions grid)))
     (declare ((simple-array double-float (3)) origin spacing)
              ((simple-array array-length (3)) dimensions))
+    (let ((corner-scalars (make-array 8 :element-type 'double-float))
+          (corner-normals (make-array (* 8 3) :element-type 'double-float)))
+      ;; To be perfectly clear, I wrote DO-GRID-CUBES as part of my
+      ;; unreleased ISORFGEN/GRID package, and adjusted it to depend on
+      ;; no other functions for use in CESOGEN/CONTOUR, way before
+      ;; porting this version of marching cubes.
+      ;;
+      ;; TODO Swap indices and corners order?
+      (do-grid-cubes (indices corners origin spacing dimensions)
+        (let ((case 0))
+          (declare ((unsigned-byte 8) case))
+          (loop for i below 8
+                for 3*i from 0 by 3
+                for j = (aref indices i)
+                for 3*j of-type array-index = (* 3 j)
+                do (setf (aref corner-scalars i) (aref field j)
+                         (aref corner-normals (+ 3*i 0)) (aref gradient (+ 3*j 0))
+                         (aref corner-normals (+ 3*i 1)) (aref gradient (+ 3*j 1))
+                         (aref corner-normals (+ 3*i 2)) (aref gradient (+ 3*j 2))
+                         case (if (>= (aref field j) isovalue) (logior case i) case)))
+          (let ((tcm (aref +mc-ambiguous-triangle-cases+ case)))
+            (cond
+              ((eql tcm 105)
+               (p-slice))
+              (t
+               (loop for flag = 1 then (ash flag 1)
+                     for eg below 12
+                     unless (zerop (logand flag (aref +mc-edge-cases+ case)))
+                       do ())))))))
     (values (copy-seq points) (copy-seq triangles))))
 
 ;;;* Marching cubes
