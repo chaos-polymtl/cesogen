@@ -1304,19 +1304,70 @@ Indexed by `(+ (* case 16) + triangle)`.")
                 for j = (aref indices i)
                 for 3*j of-type array-index = (* 3 j)
                 do (setf (aref corner-scalars i) (aref field j)
+                         ;; Not actually normals yet.
                          (aref corner-normals (+ 3*i 0)) (aref gradient (+ 3*j 0))
                          (aref corner-normals (+ 3*i 1)) (aref gradient (+ 3*j 1))
                          (aref corner-normals (+ 3*i 2)) (aref gradient (+ 3*j 2))
                          case (if (>= (aref field j) isovalue) (logior case i) case)))
-          (let ((tcm (aref +mc-ambiguous-triangle-cases+ case)))
+          (let ((tcm (aref +mc-ambiguous-triangle-cases+ case))
+                ;; This stuff may be optimizable.
+                (global-edge-index #(#(0 0 0 0) #(1 0 0 1) #(0 1 0 0) #(0 0 0 1)
+                                     #(0 0 1 0) #(1 0 1 1) #(0 1 1 0) #(0 0 1 1)
+                                     #(0 0 0 2) #(1 0 0 2) #(1 1 0 2) #(0 1 0 2)))
+                (edges-table #(#(0 1) #(1 3) #(2 3) #(0 2)
+                               #(4 5) #(5 7) #(6 7) #(4 6)
+                               #(0 4) #(1 5) #(3 7) #(2 6)))
+                (cell-shift-factor 6)
+                ;; 12 intersections max
+                ;;
+                ;; Vertices??
+                (current-vertices (make-array (* 3 12) :element-type 'double-float))
+                (current-points (make-array (* 3 12) :element-type 'double-float))
+                (current-normals (make-array (* 3 12) :element-type 'double-float)))
             (cond
               ((eql tcm 105)
                (p-slice))
               (t
                (loop for flag = 1 then (ash flag 1)
                      for eg below 12
+                     for 3*eg from 0 by 3
                      unless (zerop (logand flag (aref +mc-edge-cases+ case)))
-                       do ())))))))
+                       ;; HERE I think I can figure out a way to compute
+                       ;; global_edge_id without having to shift back to
+                       ;; c,r,s, because anyway they recompute the
+                       ;; single index right away.
+                       ;; Yeah, probably
+                       do (let ((ix )
+                                (3*v0 (* 3 v0))
+                                (3*v1 (* 3 v1))
+                                (l (/ (- isovalue (aref field v0))
+                                      (- (aref field v1) (aref field v0)))))
+                            (setf (aref current-points (+ 3*eg 0))
+                                  (a:lerp l (aref corner-points (+ 3*v0 0)) (aref corner-points (+ 3*v1 0)))
+                                  (aref current-points (+ 3*eg 1))
+                                  (a:lerp l (aref corner-points (+ 3*v0 1)) (aref corner-points (+ 3*v1 1)))
+                                  (aref current-points (+ 3*eg 2))
+                                  (a:lerp l (aref corner-points (+ 3*v0 2)) (aref corner-points (+ 3*v1 2)))
+                                  (aref current-normals (+ 3*eg 0))
+                                  (a:lerp l (aref corner-normals (+ 3*v0 0)) (aref corner-normals (+ 3*v1 0)))
+                                  (aref current-normals (+ 3*eg 1))
+                                  (a:lerp l (aref corner-normals (+ 3*v0 1)) (aref corner-normals (+ 3*v1 1)))
+                                  (aref current-normals (+ 3*eg 2))
+                                  (a:lerp l (aref corner-normals (+ 3*v0 2)) (aref corner-normals (+ 3*v1 2))))
+                            ;; TODO Just take normalize here.
+                            (let ((norm (sqrt (+ (* (aref current-normals (+ 3*eg 0))
+                                                    (aref current-normals (+ 3*eg 0)))
+                                                 (* (aref current-normals (+ 3*eg 1))
+                                                    (aref current-normals (+ 3*eg 1)))
+                                                 (* (aref current-normals (+ 3*eg 2))
+                                                    (aref current-normals (+ 3*eg 2)))))))
+                              (unless (zerop norm)
+                                (setf (aref current-normals (+ 3*eg 0))
+                                      (/ (aref current-normals (+ 3*eg 0)) norm)
+                                      (aref current-normals (+ 3*eg 1))
+                                      (/ (aref current-normals (+ 3*eg 1)) norm)
+                                      (aref current-normals (+ 3*eg 2))
+                                      (/ (aref current-normals (+ 3*eg 2)) norm))))))))))))
     (values (copy-seq points) (copy-seq triangles))))
 
 ;;;* Marching cubes
