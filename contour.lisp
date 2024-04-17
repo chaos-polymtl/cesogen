@@ -1,6 +1,6 @@
 ;;;; contour.lisp — Contouring algorithms
 ;;;;
-;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2023 Paul A. Patience <paul@apatience.com>
+;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2024 Paul A. Patience <paul@apatience.com>
 ;;;; SPDX-License-Identifier: MIT
 
 ;;;* Package definition
@@ -25,6 +25,87 @@ See @CESOGEN-CONTOUR.")
 
 ;;;* Implementation
 ;;;** Helpers
+
+;;; Increments the fill pointer by EXTENSION, adjusting the vector if
+;;; necessary.
+(defun extend-vector (vector extension)
+  (let ((new-fill-pointer (+ extension (fill-pointer vector)))
+        (total-size (array-total-size vector)))
+    (cond ((<= new-fill-pointer total-size)
+           (setf (fill-pointer vector) new-fill-pointer)
+           vector)
+          (t
+           (let ((new-length (min (max (floor (* 3/2 total-size))
+                                       new-fill-pointer)
+                                  array-dimension-limit)))
+             (adjust-array vector new-length :fill-pointer new-fill-pointer))))))
+
+;;; The vector helpers are from proximity.lisp.
+
+(define-modify-macro divf (&rest numbers) /
+  "Modify-macro for `CL:/`.")
+
+(defmacro vreplace (v1 v2 &key (start1 0) (start2 0))
+  (a:once-only (v1 v2 start1 start2)
+    `(progn
+       (setf (aref ,v1 (+ ,start1 0)) (aref ,v2 (+ ,start2 0))
+             (aref ,v1 (+ ,start1 1)) (aref ,v2 (+ ,start2 1))
+             (aref ,v1 (+ ,start1 2)) (aref ,v2 (+ ,start2 2)))
+       ,v1)))
+
+(defmacro dot (x1 y1 z1 x2 y2 z2)
+  `(+ (* ,x1 ,x2) (* ,y1 ,y2) (* ,z1 ,z2)))
+
+;;; FIXME Overflow possible...
+;;; Test with safe version the performance.
+(defmacro sqnorm (x y z)
+  (a:once-only (x y z)
+    `(dot ,x ,y ,z ,x ,y ,z)))
+
+(defmacro vsqnorm (v &key (start 0))
+  (a:once-only (v start)
+    `(sqnorm
+      (aref ,v (+ ,start 0))
+      (aref ,v (+ ,start 1))
+      (aref ,v (+ ,start 2)))))
+
+(defmacro vnorm (v &key (start 0))
+  `(sqrt (vsqnorm ,v :start ,start)))
+
+(defmacro nvnormalize (v &key (start 0))
+  "Normalize V."
+  (a:once-only (v start)
+    (a:with-gensyms (norm)
+      `(let ((,norm (vnorm ,v :start ,start)))
+         (divf (aref ,v (+ ,start 0)) ,norm)
+         (divf (aref ,v (+ ,start 1)) ,norm)
+         (divf (aref ,v (+ ,start 2)) ,norm)
+         ,v))))
+
+(defmacro nvnormalize* (v &key (start 0))
+  "Normalize V except if its norm is zero."
+  (a:once-only (v start)
+    (a:with-gensyms (norm)
+      `(let ((,norm (vnorm ,v :start ,start)))
+         (unless (zerop ,norm)
+           (divf (aref ,v (+ ,start 0)) ,norm)
+           (divf (aref ,v (+ ,start 1)) ,norm)
+           (divf (aref ,v (+ ,start 2)) ,norm))
+         ,v))))
+
+;;; TODO: Test with unstable lerp?
+;;; Also, this should probably be put into a more general vmap-into.
+(defmacro vlerp-into (out v1 v2 a &key (out-start 0) (start1 0) (start2 0))
+  "Linear interpolate between V1 and V2 with interpolation coefficient A."
+  (a:once-only (out v1 v2 a out-start start1 start2)
+    `(progn
+       (setf (aref ,out (+ ,out-start 0))
+             (a:lerp ,a (aref ,v1 (+ ,start1 0)) (aref ,v2 (+ ,start2 0)))
+             (aref ,out (+ ,out-start 1))
+             (a:lerp ,a (aref ,v1 (+ ,start1 1)) (aref ,v2 (+ ,start2 1)))
+             (aref ,out (+ ,out-start 2))
+             (a:lerp ,a (aref ,v1 (+ ,start1 2)) (aref ,v2 (+ ,start2 2))))
+       ,out)))
 
 ;;; TODO: Check that the results are similar to central difference.
 (declaim (ftype (function (mesh:uniform-mesh (simple-array double-float (*)))
@@ -63,6 +144,14 @@ See @CESOGEN-CONTOUR.")
                 ;; We do not actually save two function calls here
                 ;; compared to central differences because the field is
                 ;; precomputed.
+                ;;
+                ;; (I would say this cannot be considered a derivative
+                ;; work, since the algorithm cannot sensibly be
+                ;; implemented differently, and in fact GLSL and Common
+                ;; Lisp are quite different so this looks little like
+                ;; Inigo Quilez's implementation, but just in case,
+                ;; Inigo Quilez's implementation is MIT-licensed
+                ;; anyway.)
                 ;;
                 ;; [1]: https://iquilezles.org/articles/normalsSDF/
                 ((and central-c central-r central-s)
@@ -185,7 +274,7 @@ the 3D case)."
       (multiple-value-bind (points cells)
           (polygonize closed-values
                       (make-instance
-                       'uniform-mesh
+                       'mesh:uniform-mesh
                        :origin (map '(vector double-float) #'- origin spacing)
                        :spacing spacing
                        :dimensions (make-array 3 :element-type 'array-length
@@ -480,22 +569,22 @@ x-axis, 0b010 means along the y-axis, and 0b100 means along the z-axis.")
                  for ,x2 double-float = (+ ,x1 (aref ,spacing 0))
                  for ,i4 fixnum = (+ ,i0 ,nc*nr)
                  repeat (1- ,nc)
-                 do (setf (aref corners 0) ,x1 (aref corners 1) ,y1 (aref corners 2) ,z1
-                          (aref corners 3) ,x2 (aref corners 4) ,y1 (aref corners 5) ,z1
-                          (aref corners 6) ,x1 (aref corners 7) ,y2 (aref corners 8) ,z1
-                          (aref corners 9) ,x2 (aref corners 10) ,y2 (aref corners 11) ,z1
-                          (aref corners 12) ,x1 (aref corners 13) ,y1 (aref corners 14) ,z2
-                          (aref corners 15) ,x2 (aref corners 16) ,y1 (aref corners 17) ,z2
-                          (aref corners 18) ,x1 (aref corners 19) ,y2 (aref corners 20) ,z2
-                          (aref corners 21) ,x2 (aref corners 22) ,y2 (aref corners 23) ,z2
-                          (aref indices 0) ,i0
-                          (aref indices 1) (+ ,i0 1)
-                          (aref indices 2) (+ ,i0 ,nc)
-                          (aref indices 3) (+ ,i0 1 ,nc)
-                          (aref indices 4) ,i4
-                          (aref indices 5) (+ ,i4 1)
-                          (aref indices 6) (+ ,i4 ,nc)
-                          (aref indices 7) (+ ,i4 1 ,nc))
+                 do (setf (aref ,points 0) ,x1 (aref ,points 1) ,y1 (aref ,points 2) ,z1
+                          (aref ,points 3) ,x2 (aref ,points 4) ,y1 (aref ,points 5) ,z1
+                          (aref ,points 6) ,x1 (aref ,points 7) ,y2 (aref ,points 8) ,z1
+                          (aref ,points 9) ,x2 (aref ,points 10) ,y2 (aref ,points 11) ,z1
+                          (aref ,points 12) ,x1 (aref ,points 13) ,y1 (aref ,points 14) ,z2
+                          (aref ,points 15) ,x2 (aref ,points 16) ,y1 (aref ,points 17) ,z2
+                          (aref ,points 18) ,x1 (aref ,points 19) ,y2 (aref ,points 20) ,z2
+                          (aref ,points 21) ,x2 (aref ,points 22) ,y2 (aref ,points 23) ,z2
+                          (aref ,indices 0) ,i0
+                          (aref ,indices 1) (+ ,i0 1)
+                          (aref ,indices 2) (+ ,i0 ,nc)
+                          (aref ,indices 3) (+ ,i0 1 ,nc)
+                          (aref ,indices 4) ,i4
+                          (aref ,indices 5) (+ ,i4 1)
+                          (aref ,indices 6) (+ ,i4 ,nc)
+                          (aref ,indices 7) (+ ,i4 1 ,nc))
                     ;; FIXME The locally position can't declare other args.
                     (locally ,@body)
                     (incf ,i0)
@@ -1282,92 +1371,144 @@ Indexed by `(+ (* case 16) + triangle)`.")
            ((simple-array double-float (*)) field))
   (let ((gradient (if (null gradient) (field-gradient grid field) gradient))
         (points (make-array 0 :element-type 'double-float :adjustable t :fill-pointer 0))
+        (normals (make-array 0 :element-type 'double-float :adjustable t :fill-pointer 0))
         (triangles (make-array 0 :element-type 'array-index :adjustable t :fill-pointer 0))
         (origin (mesh:origin grid))
         (spacing (mesh:spacing grid))
         (dimensions (mesh:dimensions grid)))
     (declare ((simple-array double-float (3)) origin spacing)
              ((simple-array array-length (3)) dimensions))
-    (let ((corner-scalars (make-array 8 :element-type 'double-float))
-          (corner-normals (make-array (* 8 3) :element-type 'double-float)))
+    (let* ((cube-scalars (make-array 8 :element-type 'double-float))
+           (cube-gradients (make-array (* 8 3) :element-type 'double-float))
+           (nc (aref dimensions 0))
+           (nr (aref dimensions 1))
+           (nc*nr (* nc nr))
+           ;; TODO: Better initial size based on input.
+           (vertex-table (make-hash-table :size 100)))
+      (declare (dynamic-extent cube-scalars cube-gradients)
+               (array-index nc*nr))
       ;; To be perfectly clear, I wrote DO-GRID-CUBES as part of my
       ;; unreleased ISORFGEN/GRID package, and adjusted it to depend on
       ;; no other functions for use in CESOGEN/CONTOUR, way before
       ;; porting this version of marching cubes.
       ;;
-      ;; TODO Swap indices and corners order?
+      ;; Also, some of this, at least filling the cube data, is done
+      ;; differently because of the way I store my data.
+      ;;
+      ;; TODO Swap indices and corners parameter order?
       (do-grid-cubes (indices corners origin spacing dimensions)
-        (let ((case 0))
-          (declare ((unsigned-byte 8) case))
-          (loop for i below 8
-                for 3*i from 0 by 3
-                for j = (aref indices i)
-                for 3*j of-type array-index = (* 3 j)
-                do (setf (aref corner-scalars i) (aref field j)
-                         ;; Not actually normals yet.
-                         (aref corner-normals (+ 3*i 0)) (aref gradient (+ 3*j 0))
-                         (aref corner-normals (+ 3*i 1)) (aref gradient (+ 3*j 1))
-                         (aref corner-normals (+ 3*i 2)) (aref gradient (+ 3*j 2))
-                         case (if (>= (aref field j) isovalue) (logior case i) case)))
-          (let ((tcm (aref +mc-ambiguous-triangle-cases+ case))
-                ;; This stuff may be optimizable.
-                (global-edge-index #(#(0 0 0 0) #(1 0 0 1) #(0 1 0 0) #(0 0 0 1)
-                                     #(0 0 1 0) #(1 0 1 1) #(0 1 1 0) #(0 0 1 1)
-                                     #(0 0 0 2) #(1 0 0 2) #(1 1 0 2) #(0 1 0 2)))
-                (edges-table #(#(0 1) #(1 3) #(2 3) #(0 2)
-                               #(4 5) #(5 7) #(6 7) #(4 6)
-                               #(0 4) #(1 5) #(3 7) #(2 6)))
-                (cell-shift-factor 6)
+        (let ((intersection-case 0))
+          (declare ((unsigned-byte 8) intersection-case))
+          ;; Initialize cube data and compute intersection case
+          (loop for ci below 8           ; cube indexing
+                for 3*ci from 0 by 3
+                for gi = (aref indices ci) ; grid indexing
+                for 3*gi of-type array-index = (* 3 gi)
+                do (setf (aref cube-scalars ci) (aref field gi))
+                   ;; Not actually normals yet.
+                   (vreplace cube-gradients gradient :start1 3*ci :start2 3*gi)
+                   (when (>= (aref field gi) isovalue)
+                     (setf intersection-case (logior intersection-case ci))))
+          (let (;; This stuff may be optimizable.
+                (row-major-index-offsets
+                  (make-array 12 :element-type 'fixnum :initial-contents
+                              (symbol-macrolet ((hc 1)
+                                                (hr nc)
+                                                (hs nc*nr))
+                                (list (+ (* 0 hc) (* 0 hr) (* 0 hs))
+                                      (+ (* 1 hc) (* 0 hr) (* 0 hs))
+                                      (+ (* 0 hc) (* 1 hr) (* 0 hs))
+                                      (+ (* 0 hc) (* 0 hr) (* 0 hs))
+                                      (+ (* 0 hc) (* 0 hr) (* 1 hs))
+                                      (+ (* 1 hc) (* 0 hr) (* 1 hs))
+                                      (+ (* 0 hc) (* 1 hr) (* 1 hs))
+                                      (+ (* 0 hc) (* 0 hr) (* 1 hs))
+                                      (+ (* 0 hc) (* 0 hr) (* 0 hs))
+                                      (+ (* 1 hc) (* 0 hr) (* 0 hs))
+                                      (+ (* 1 hc) (* 1 hr) (* 0 hs))
+                                      (+ (* 0 hc) (* 1 hr) (* 0 hs))))))
+                (edge-offsets
+                  (make-array 12 :element-type 'fixnum :initial-contents
+                              (list 0 1 0 1 0 1 0 1 2 2 2 2)))
+                ;; End vertices of an edge.
+                (edge-verts-0 (make-array 12 :element-type 'fixnum :initial-contents
+                                          '(0 1 2 0 4 5 6 4 0 1 3 2)))
+                (edge-verts-1 (make-array 12 :element-type 'fixnum :initial-contents
+                                          '(1 3 3 2 5 7 7 6 4 5 7 6)))
                 ;; 12 intersections max
                 ;;
-                ;; Vertices??
-                (current-vertices (make-array (* 3 12) :element-type 'double-float))
-                (current-points (make-array (* 3 12) :element-type 'double-float))
-                (current-normals (make-array (* 3 12) :element-type 'double-float)))
+                ;; Ok, current-vertices is the indices.
+                ;; Into a global thing.
+                ;; Where the global thing is the actual points and normals.
+                (current-edge-indices (make-array 12 :element-type 'fixnum))
+                (current-vert-indices (make-array 12 :element-type 'fixnum)))
+            (declare (dynamic-extent row-major-index-offsets
+                                     edge-offsets
+                                     edge-verts-0 edge-verts-1
+                                     current-edge-indices
+                                     current-vert-indices))
             (cond
-              ((eql tcm 105)
+              ((eql 105 (aref +mc-ambiguous-triangle-cases+ intersection-case))
                (p-slice))
               (t
-               (loop for flag = 1 then (ash flag 1)
+               ;; Compute vertices
+               (loop for flag fixnum = 1 then (ash flag 1)
                      for eg below 12
-                     for 3*eg from 0 by 3
-                     unless (zerop (logand flag (aref +mc-edge-cases+ case)))
-                       ;; HERE I think I can figure out a way to compute
-                       ;; global_edge_id without having to shift back to
-                       ;; c,r,s, because anyway they recompute the
-                       ;; single index right away.
-                       ;; Yeah, probably
-                       do (let ((ix )
-                                (3*v0 (* 3 v0))
-                                (3*v1 (* 3 v1))
-                                (l (/ (- isovalue (aref field v0))
-                                      (- (aref field v1) (aref field v0)))))
-                            (setf (aref current-points (+ 3*eg 0))
-                                  (a:lerp l (aref corner-points (+ 3*v0 0)) (aref corner-points (+ 3*v1 0)))
-                                  (aref current-points (+ 3*eg 1))
-                                  (a:lerp l (aref corner-points (+ 3*v0 1)) (aref corner-points (+ 3*v1 1)))
-                                  (aref current-points (+ 3*eg 2))
-                                  (a:lerp l (aref corner-points (+ 3*v0 2)) (aref corner-points (+ 3*v1 2)))
-                                  (aref current-normals (+ 3*eg 0))
-                                  (a:lerp l (aref corner-normals (+ 3*v0 0)) (aref corner-normals (+ 3*v1 0)))
-                                  (aref current-normals (+ 3*eg 1))
-                                  (a:lerp l (aref corner-normals (+ 3*v0 1)) (aref corner-normals (+ 3*v1 1)))
-                                  (aref current-normals (+ 3*eg 2))
-                                  (a:lerp l (aref corner-normals (+ 3*v0 2)) (aref corner-normals (+ 3*v1 2))))
-                            ;; TODO Just take normalize here.
-                            (let ((norm (sqrt (+ (* (aref current-normals (+ 3*eg 0))
-                                                    (aref current-normals (+ 3*eg 0)))
-                                                 (* (aref current-normals (+ 3*eg 1))
-                                                    (aref current-normals (+ 3*eg 1)))
-                                                 (* (aref current-normals (+ 3*eg 2))
-                                                    (aref current-normals (+ 3*eg 2)))))))
-                              (unless (zerop norm)
-                                (setf (aref current-normals (+ 3*eg 0))
-                                      (/ (aref current-normals (+ 3*eg 0)) norm)
-                                      (aref current-normals (+ 3*eg 1))
-                                      (/ (aref current-normals (+ 3*eg 1)) norm)
-                                      (aref current-normals (+ 3*eg 2))
-                                      (/ (aref current-normals (+ 3*eg 2)) norm))))))))))))
+                     for 3*eg fixnum from 0 by 3
+                     unless (zerop (logand flag (aref +mc-edge-cases+ intersection-case)))
+                       do (let* ((global-edge-index (+ (the array-index
+                                                            (* 6 ; cell shift factor
+                                                               (+ (aref indices 0)
+                                                                  (aref row-major-index-offsets eg))))
+                                                       (aref edge-offsets eg)))
+                                 (global-vert-index (gethash global-edge-index vertex-table -1)))
+                            (declare (array-index global-edge-index)
+                                     ((or (integer -1 -1) array-index) global-vert-index))
+                            ;; The global edge index is for fetch in
+                            ;; vertex index and edge map.
+                            ;; basically map[edge-idx]index-index
+                            ;;
+                            ;; Apparently it's the vertex global index + edge offset.
+                            ;; global index is global_index(ix,iy,iz), which is row-major
+                            ;; index.
+                            (setf (aref current-edge-indices eg) global-edge-index)
+                            (cond ((minusp global-vert-index)
+                                   (let* ((global-vert-index (hash-table-count vertex-table))
+                                          (v0 (aref edge-verts-0 eg))
+                                          (v1 (aref edge-verts-1 eg))
+                                          (3*v0 (the array-index (* 3 v0)))
+                                          (3*v1 (the array-index (* 3 v1)))
+                                          (l (/ (- isovalue (aref cube-scalars v0))
+                                                (- (aref cube-scalars v1) (aref cube-scalars v0)))))
+                                     (setf (gethash global-edge-index vertex-table) global-vert-index
+                                           (aref current-vert-indices eg) global-vert-index)
+                                     ;; Could count the offset manually rather than
+                                     ;; using the fill pointer.
+                                     (let ((out-start (length points)))
+                                       (declare ((simple-array double-float (*)) points))
+                                       (setf points (extend-vector points 3))
+                                       (vlerp-into points corners corners l
+                                                   :out-start out-start :start1 3*v0 :start2 3*v1))
+                                     (let ((out-start (length normals)))
+                                       (declare ((simple-array double-float (*)) normals))
+                                       (setf normals (extend-vector normals 3))
+                                       (vlerp-into normals cube-gradients cube-gradients l
+                                                   :out-start out-start :start1 3*v0 :start2 3*v1)
+                                       (nvnormalize* normals :start out-start))))
+                                  (t (setf (aref current-vert-indices eg) global-vert-index)))))
+               ;; Compute triangles
+               (loop for tind below 16 by 3
+                     for tri-index from (* 16 intersection-case) by 3
+                     unless (minusp (aref +mc-triangle-cases+ tri-index))
+                       do (let ((i (length triangles)))
+                            (declare ((simple-array array-index (*)) triangles))
+                            (setf triangles (extend-vector triangles 3)
+                                  (aref triangles (+ i 0))
+                                  (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 2)))
+                                  (aref triangles (+ i 1))
+                                  (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 1)))
+                                  (aref triangles (+ i 2))
+                                  (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 0))))))))))))
     (values (copy-seq points) (copy-seq triangles))))
 
 ;;;* Marching cubes
