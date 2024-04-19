@@ -15,6 +15,7 @@ See @CESOGEN-CONTOUR.")
   (:import-from #:alexandria #:array-index #:array-length)
   (:import-from #:numpy-file-format)
   (:import-from #:pathname-utils)
+  (:import-from #:nibbles)
   (:import-from #:mgl-pax #:defsection #:section))
 (in-package #:cesogen/contour)
 
@@ -270,17 +271,17 @@ the 3D case)."
                      (incf i nc)
                      (incf i nc)
                      (setf r 1)))))
-      #+(or)
       (multiple-value-bind (points cells)
-          (polygonize closed-values
-                      (make-instance
-                       'mesh:uniform-mesh
-                       :origin (map '(vector double-float) #'- origin spacing)
-                       :spacing spacing
-                       :dimensions (make-array 3 :element-type 'array-length
-                                                 :initial-contents (list nc nr ns)))
-                      0d0)
+          (polygonize/rgmc closed-values
+                           (make-instance
+                            'mesh:uniform-mesh
+                            :origin (map '(vector double-float) #'- origin spacing)
+                            :spacing spacing
+                            :dimensions (make-array 3 :element-type 'array-length
+                                                      :initial-contents (list nc nr ns)))
+                           0d0)
         (mesh:make-triangle-mesh points cells))
+      #+(or)
       (uiop:with-temporary-file (:pathname values-file :type "npy")
         (numpy-file-format:store-array closed-values values-file)
         (uiop:with-temporary-file (:pathname points-file :type "npy")
@@ -1359,6 +1360,15 @@ Indexed by `(+ (* case 16) + triangle)`.")
   :test 'equalp
   :documentation "Ambiguous triangle cases.")
 
+#+(or)
+;; TODO: Should return the normals I guess.
+;; Or maybe add the :compute-normals parameter.
+(serdes:serialize
+ (time
+  (contour (mesh:make-uniform-mesh #(0 0 0 1 1 1) :dimensions #(40 40 40))
+           #'cesogen/fields:gyroid))
+ #P"/tmp/out.ply")
+
 (declaim (ftype (function ((simple-array double-float (*))
                            mesh:uniform-mesh
                            double-float
@@ -1379,6 +1389,19 @@ Indexed by `(+ (* case 16) + triangle)`.")
         (dimensions (mesh:dimensions grid)))
     (declare ((simple-array double-float (3)) origin spacing)
              ((simple-array array-length (3)) dimensions))
+    ;; For debugging, write the TMC's binary format so it can read it.
+    ;; Ahhhh it takes TMC 95 ms to generate...
+    ;; I wonder how long it will be in Lisp...
+    #+(or)
+    (uiop:with-output-file (s #P"/home/paul/polymtl/external/tmc/mc/field.bin"
+                              :element-type '(unsigned-byte 8))
+      (nibbles:write-ub16/le (aref dimensions 0) s)
+      (nibbles:write-ub16/le (aref dimensions 1) s)
+      (nibbles:write-ub16/le (aref dimensions 2) s)
+      (nibbles:write-ieee-single/le (coerce (aref spacing 0) 'single-float) s)
+      (nibbles:write-ieee-single/le (coerce (aref spacing 1) 'single-float) s)
+      (nibbles:write-ieee-single/le (coerce (aref spacing 2) 'single-float) s)
+      (nibbles:write-ieee-double/le-sequence field s))
     (flet ((add-triangle (i0 i1 i2)
              (let ((length (length triangles)))
                (declare ((vector array-index) triangles))
@@ -1422,6 +1445,8 @@ Indexed by `(+ (* case 16) + triangle)`.")
                        (setf intersection-case (logior intersection-case (ash 1 ci)))))
             (cond
               ((not (eql 105 (aref +mc-ambiguous-triangle-cases+ intersection-case)))
+               #+(or)
+               (format t "case ~A lut ~A not p_slice~%" intersection-case (aref +mc-ambiguous-triangle-cases+ intersection-case))
                (let (;; This stuff may be optimizable.
                      (row-major-index-offsets
                        (make-array 12 :element-type 'fixnum :initial-contents
@@ -1490,8 +1515,14 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                             (v1 (aref edge-verts-1 eg))
                                             (3*v0 (the array-index (* 3 v0)))
                                             (3*v1 (the array-index (* 3 v1)))
-                                            (l (/ (- isovalue (aref cube-scalars v0))
-                                                  (- (aref cube-scalars v1) (aref cube-scalars v0)))))
+                                            (f0 (aref cube-scalars v0))
+                                            (f1 (aref cube-scalars v1))
+                                            ;; FIXME This is not done in Grosso's implementation.
+                                            ;; This is similar to what I'm doing in marching tetrahedra.
+                                            ;; But maybe I should do even more similar, in that I take
+                                            ;; the same vertex if there is a small threshold.
+                                            (l (cond ((= f0 f1) 0d0) ; so close that it does not matter which
+                                                     (t (/ (- isovalue f0) (- f1 f0))))))
                                        (setf (gethash global-edge-index vertex-table) global-vert-index
                                              (aref current-vert-indices eg) global-vert-index)
                                        ;; Could count the offset manually rather than
@@ -1517,6 +1548,8 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                           (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 1)))
                                           (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 0)))))))
               (t
+               #+(or)
+               (format t "case ~A lut ~A p_slice~%" intersection-case (aref +mc-ambiguous-triangle-cases+ intersection-case))
                (let ((gei-pattern 670526590282893600)
                      ;; FIXME: Init to -1 in not p_slice too?
                      ;; Should it even come into play somewhere??
@@ -1593,16 +1626,19 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                                 :initial-contents '(#xFF #xFF #xFF #xFF
                                                                     #xFF #xFF #xFF #xFF
                                                                     #xFF #xFF #xFF #xFF))))
-                   (flet ((segment (e pos)
+                   (labels ((segment (e pos)
                             (case pos
                               (0 (logand (ash (aref segments e) -0) #x0F))
+                              ;; TODO: Harmonize 1 vs t.
                               (t (logand (ash (aref segments e) -4) #x0F))))
                           (set-segment (e pos val)
                             (declare ((integer 0 (16)) val))
                             (setf (aref segments e)
                                   (ecase pos
                                     (0 (logior (ash val 0) (logand #xF0 (aref segments e))))
-                                    (1 (logior (ash val 4) (logand #x0F (aref segments e)))))))
+                                    (1 (logior (ash val 4) (logand #x0F (aref segments e))))))
+                            #+(or)
+                            (format t "e ~A val ~A -> ~A~%" e val (segment e pos)))
                           (unset-segment (e)
                             (setf (aref segments e) #xFF))
                           (segment-set-p (e)
@@ -1736,6 +1772,10 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                       (setf %contour-data (logior (logandc2 %contour-data
                                                                             (ash #xF e))
                                                                   (ash new-value e))))))
+                           #+(or)
+                           (loop for e below 12 do
+                             (when (segment-set-p e)
+                               (format t "~A: ~S ~S~%" e (segment e 0) (segment e 1))))
                            (loop for e below 12 do
                              (when (segment-set-p e)
                                (loop with e-to = (segment e 0)
@@ -1747,6 +1787,8 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                      initially (setf (contour-edge n-contours pos) e-start)
                                      until (eql e-to e-start)
                                      do (incf pos)
+                                     #+(or)
+                                        (format t "E-START ~A E-TO ~A~%" e-start e-to)
                                         (setf (contour-edge n-contours pos) e-to
                                               e-from e-to
                                               e-to (segment e-from 0))
