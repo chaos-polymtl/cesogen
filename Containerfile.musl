@@ -1,0 +1,53 @@
+#* Containerfile.musl — Instructions for building Cesogen with musl
+#
+# SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+# SPDX-License-Identifier: MIT
+
+ARG SBCL_VERSION=2.3.10
+ARG ALPINE_VERSION=3.18
+
+# clfoundation/sbcl images are smaller, but fukamachi/sbcl's SBCL
+# supports core compression.
+#FROM docker.io/clfoundation/sbcl:alpine3.15 AS build
+FROM docker.io/fukamachi/sbcl:$SBCL_VERSION-alpine AS build
+
+# Git for MGL-PAX, curl for fetching dependencies.
+RUN apk add --no-cache curl gcc git musl-dev
+
+WORKDIR /usr/local/src/cesogen
+ENV CL_SOURCE_REGISTRY=/usr/local/src/cesogen:/usr/local/src/cesogen/ext//
+
+COPY scripts/get-dependencies ./scripts/
+COPY qlfile .
+RUN awk -f scripts/get-dependencies \
+    # Overriding ASDF:PERFORM from within scripts/build.lisp fails to
+    # enable compression.
+    && sed -Ei 's/:executable \(typep o '\''program-op\)/& :compression\
+                                    \#+sb-core-compression t #-sb-core-compression nil/' \
+           ext/asdf/bundle.lisp
+
+RUN for system in $(awk '{print $2}' qlfile | \
+                    sed 's/^slime-swank/swank/'); do \
+        sbcl --noinform --non-interactive \
+             --eval '(require "asdf")' \
+             --eval "(asdf:load-system \"$system\")" \
+        || exit 1; \
+    done
+
+COPY scripts/build.lisp ./scripts/
+COPY *.asd *.lisp .
+ARG SBCL_VERSION
+ARG DYNSIZE=16384
+# The Roswell wrapper for SBCL in fukamachi/sbcl does not play nice with
+# scripts/build.lisp's option parsing.
+RUN /root/.roswell/impls/x86-64/linux/sbcl-bin/$SBCL_VERSION/bin/sbcl \
+        --dynamic-space-size $DYNSIZE \
+        --script scripts/build.lisp \
+    && mv cesogen /usr/local/bin
+
+FROM scratch AS artifact
+COPY --from=build /usr/local/bin/cesogen /
+
+FROM docker.io/alpine:$ALPINE_VERSION AS release
+COPY --from=build /usr/local/bin/cesogen /usr/local/bin
+ENTRYPOINT ["cesogen"]

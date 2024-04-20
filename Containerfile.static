@@ -1,0 +1,56 @@
+#* Containerfile.static — Instructions for building Cesogen statically linked
+#
+# SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+# SPDX-License-Identifier: MIT
+
+# Do not need core compression since we build a new SBCL with it.
+FROM docker.io/clfoundation/sbcl:alpine3.15 AS build
+
+# Git for SBCL and MGL-PAX, curl for fetching dependencies.
+RUN apk add --no-cache curl gcc git linux-headers make musl-dev zlib-dev zlib-static
+
+WORKDIR /usr/local/src
+RUN git clone --depth 1 --branch static-executable-v2-2.2.0 https://github.com/daewok/sbcl.git
+
+WORKDIR /usr/local/src/sbcl
+# Could not find a way to make --dynamic-space-size keep when building
+# with asdf-release-ops.
+ARG DYNSIZE=16384
+RUN echo '"2.2.0-static-executable"' >version.lisp-expr \
+    && sh make.sh --dynamic-space-size=$DYNSIZE \
+                  --with-sb-core-compression \
+                  --with-sb-linkable-runtime \
+                  --with-sb-prelink-linkage-table \
+    && sh install.sh
+
+WORKDIR /usr/local/src/cesogen
+ENV CL_SOURCE_REGISTRY=/usr/local/src/cesogen:/usr/local/src/cesogen/ext//
+
+COPY scripts/get-dependencies ./scripts/
+COPY qlfile .
+RUN awk -f scripts/get-dependencies \
+    # Overriding ASDF:PERFORM from within scripts/build.lisp fails to
+    # enable compression.
+    && sed -Ei 's/:executable \(typep o '\''program-op\)/& :compression\
+                                    \#+sb-core-compression t #-sb-core-compression nil/' \
+           ext/asdf/bundle.lisp
+
+RUN for system in $(awk '{print $2}' qlfile | \
+                    sed 's/^slime-swank/swank/'); do \
+        sbcl --noinform --non-interactive \
+             --eval '(require "asdf")' \
+             --eval "(asdf:load-system \"$system\")" \
+        || exit 1; \
+    done
+
+COPY scripts/build.lisp ./scripts/
+COPY *.asd *.lisp .
+RUN sbcl --script scripts/build.lisp --static \
+    && mv cesogen /usr/local/bin
+
+FROM scratch AS artifact
+COPY --from=build /usr/local/bin/cesogen /
+
+FROM scratch AS release
+COPY --from=build /usr/local/bin/cesogen /bin
+ENTRYPOINT ["/bin/cesogen"]

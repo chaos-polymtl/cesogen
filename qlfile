@@ -1,0 +1,27 @@
+git asdf https://gitlab.common-lisp.net/asdf/asdf.git :tag 3.3.6
+git asdf-release-ops https://github.com/daewok/asdf-release-ops.git :tag v0.1.0
+git lisp-invocation https://github.com/fare/lisp-invocation.git :ref ebf543ca17422dfbb51609f5b6d35a98c5f07449
+git 3bmd https://github.com/3b/3bmd :ref 4e08d82d7c8fb1b8fc708c87f4d9d13a1ab490cb
+git alexandria https://gitlab.common-lisp.net/alexandria/alexandria.git :tag v1.4
+git babel https://github.com/cl-babel/babel :ref 627d6a60d0ffc82a3687b39ba8a99128031504d9
+git bobbin https://github.com/sjl/bobbin :ref b454e8241b24ceab674eeeae464c8082b1b6d8ce
+git cffi https://github.com/cffi/cffi :ref 33970351e71bb5f12ba56fc40270089e948ae112
+git cl-reexport https://github.com/takagi/cl-reexport :ref 03ad7a0e7307e510b3b25a622d3c5f8a077879b4
+git clingon https://github.com/dnaeon/clingon :ref ff4fda1768551fecdf1c527a3097ae99ba5f40b5
+git colorize https://github.com/kingcons/colorize :ref ea676b584e0899cec82f21a9e6871172fe3c0eb5
+git esrap https://github.com/scymtym/esrap :ref 4c82a863871e117f0041b9ef37e61c0b62318aa7
+http html-encode http://beta.quicklisp.org/archive/html-encode/2010-10-06/html-encode-1.2.tgz
+git ieee-floats https://github.com/marijnh/ieee-floats/ :ref 566b51a005e81ff618554b9b2f0b795d3b29398d
+git introspect-environment https://github.com/Bike/introspect-environment :ref 8fb20a1a33d29637a22943243d1482a20c32d6ae
+git md5 https://github.com/pmai/md5 :tag release-2.0.5
+git mgl-pax https://github.com/melisgl/mgl-pax :ref ed82a80207b70801fab061f6592cf7d7355294a6
+git named-readtables https://github.com/melisgl/named-readtables :ref d5ff162ce02035ec7de1acc9721385f325e928c0
+git nibbles https://github.com/sharplispers/nibbles/ :ref dad25240928d5cf8f7df69c4398244e03570bb35
+git numpy-file-format https://github.com/marcoheisig/numpy-file-format :ref e97aef6c592a412fdd1afa9a5f09d0b1ce134510
+git pathname-utils https://github.com/Shinmera/pathname-utils :ref 13189c08f2480802a6cba207304c2e0cfdc57f47
+git pythonic-string-reader https://github.com/smithzvk/pythonic-string-reader/ :ref 47a70ba1e32362e03dad6ef8e6f36180b560f86a
+git slime-swank https://github.com/slime/slime/ :ref 0cc2e736112a0bc2a048ef6efd11dd67e3fbf7ad
+git split-sequence https://github.com/sharplispers/split-sequence :tag v2.0.1
+git trivial-features https://github.com/trivial-features/trivial-features :tag v1.0
+git trivial-with-current-source-form https://github.com/scymtym/trivial-with-current-source-form :ref 9e343e043a77a5478c1f77bb626db22335fbbfb8
+git with-user-abort https://github.com/compufox/with-user-abort :ref 60693b4a1354faf17107ad6003b0b870cca37081

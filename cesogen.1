@@ -1,0 +1,490 @@
+.\" SPDX-FileCopyrightText: Copyright (c) 2024 Paul A. Patience <paul@apatience.com>
+.\" SPDX-License-Identifier: MIT
+.Dd February 1, 2024
+.Dt CESOGEN 1
+.Os
+.Sh NAME
+.Nm cesogen
+.Nd manipulate signed distance functions
+.Sh SYNOPSIS
+.Nm cesogen
+.Op Fl v
+.Op Fl o Ar file
+.Op Fl s Ar spacing
+.Op Fl \-backtrace
+.Op Fl \-help
+.Op Cm @ Ns Ar file
+.Ar sdf
+.Oo
+.Ar unop Op Ar arg ...
+.Oc Ns *
+.Oo
+.Ar sdf
+.Oo
+.Ar unop Op Ar arg ...
+.Oc Ns *
+.Op Ar binop
+.Oc Ns *
+.EQ
+delim $$
+.EN
+.Sh DESCRIPTION
+The
+.Nm
+utility is signed distance function (SDF) processor and cellular solid
+generator.
+.Pp
+It reformats the PRM
+.Ar file Ns s,
+or standard input if none,
+according to formatting rules presented below,
+and prints the results to standard output.
+A
+.Ar file
+named
+.Sq -
+.Pq hyphen
+or
+.Pa /dev/stdin
+means to read from standard input.
+The input need not be syntactically well-formed PRM data.
+.Pp
+The formatting rules are the following:
+.Bl -bullet
+.It
+Leading and trailing spaces and tabs are trimmed from every line,
+and the lines are indented properly, with spaces (not tabs).
+Continued
+.Ic subsection
+lines are indented twice beyond the indentation of the logical line;
+other continued lines only once beyond.
+.Pp
+The number of spaces per indentation level depends on the value of the
+.Fl s
+option.
+The default is 2.
+.It
+Newlines are collapsed to one newline,
+and when outside of a subsection,
+one newline is inserted,
+if not already present,
+between subsections and groups of
+.Ic include ,
+.Ic set
+and unknown directives.
+(An additional newline is inserted for empty continuation lines.)
+.It
+Spaces and tabs are collapsed to one space except in comments,
+in the values of
+.Ic set
+directives,
+in the arguments of
+.Ic include
+directives,
+and in unknown or malformed directives.
+In particular,
+this normalization is applied to
+the keys of
+.Ic set
+directives,
+the names of subsections,
+the whitespace between a
+.Ic set ,
+.Ic include ,
+.Ic subsection
+or
+.Ic end
+directive and its argument
+.Pq even though Ic end No takes none ,
+and also before inline comments.
+.It
+Directive names are converted to lowercase.
+.It
+The equals signs of consecutive (and not separated by blank lines)
+.Ic set
+directives are aligned
+(except when the equals sign is part of a continued line).
+Also, the inline comments of consecutive
+.Ic set
+directives with inline comments are aligned,
+but only if the whole line would fit within 100 columns.
+.It
+Continuation lines are joined only when they split the first word of a
+non–continuation line
+(usually the directive name).
+For example,
+.Bd -literal -offset indent
+sub\e
+section a
+  ...
+end
+.Ed
+.Pp
+becomes
+.Bd -literal -offset indent
+subsection a
+  ...
+end
+.Ed
+.El
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl \-backtrace
+Print backtrace on error.
+.It Fl \-help
+Print help message and exit.
+.It Fl o Ar file
+Write to
+.Ar file
+instead of
+.Pa out.ply .
+The file format is determined from the output file's extension.
+The following extensions are recognized:
+.Pp
+.Bl -tag -width Ds -compact
+.It .obj
+OBJ format, text.
+.It .off
+OFF format, text.
+.It .ply
+PLY format, binary.
+.It .vtk
+VTK format, binary.
+.It .stl
+STL format, binary.
+.El
+.Pp
+The extensions are matched case insensitively.
+.It Fl s Ar spacing
+Use a contouring grid with the specified
+.Ar spacing ,
+instead of the default,
+which is...
+Negative numbers are interpreted as 0.
+.It Fl v
+Print diagnostic messages.
+.It Cm @ Ns Ar file
+Recursively substitute this option in the command-line arguments with
+the whitespace-separated arguments contained in
+.Ar file .
+This option may appear anywhere in the command-line.
+.Pp
+Whitespace consists of spaces, tabs, carriage return and linefeed.
+Text within single or double quotes is treated as one argument, and a
+backslash escapes any subsequent character, within and without quotes,
+but does not prevent the interpretation of this option.
+Write
+.Ql @@
+for an argument starting with a literal
+.Ql @ .
+.El
+.Sh SDF NAMES
+SDFs as specified via
+.Ar sdf
+may refer to, in order of priority,
+built-in SDFs, mesh filenames and finally infix equations.
+.Pp
+The built-in, basic SDFs are the following:
+.Pp
+.Bl -tag -width "complementary-i2-y**" -compact
+.It Ic sphere
+Unit sphere.
+.It Ic cylinder
+Unit cylinder.
+.It Ic box
+Unit box (half-width of 1).
+.El
+.Pp
+The basic SDFs are all centered at the origin, and if applicable,
+oriented along the $z$ axis.
+.Pp
+The built-in, triply periodic minimal surface (TPMS)\(enlike SDFs
+are the following:
+.Pp
+.Bl -tag -width "complementary-i2-y**" -compact
+.It Ic gyroid
+Schoen's G surface.
+.It Ic d-surface
+Schwarz's D (diamond) surface.
+.It Ic p-surface
+Schwarz's P (primitive) surface.
+.It Ic iwp-surface
+Schoen's I-WP surface.
+.It Ic neovius
+Neovius's surface.
+.It Ic complementary-y
+Ficher-Koch C(Y) surface.
+.It Ic lidinoid
+Lidinoid surface.
+.It Ic octo-surface
+Schoen's O,C-TO surface.
+.It Ic frd-surface
+Schoen's F-RD surface.
+.It Ic s-surface
+Fischer-Koch S surface.
+.It Ic p+cp-surface
+P\(plC(P) surface.
+.It Ic split-p
+Split P surface.
+.It Ic f-surface
+F surface.
+.It Ic complementary-d
+Schoen's C(D) surface.
+.It Ic gp-surface
+G′ surface.
+.It Ic gp2-surface
+$roman G′ sub 2$ surface.
+.It Ic dp-surface
+D′ surface.
+.It Ic k-surface
+Karcher's K surface.
+.It Ic complementary-s
+C(S) surface.
+(Not Ficher-Koch C(S).)
+.It Ic y-surface
+Fischer-Koch Y surface.
+.It Ic pmy-surface
+\(+-Y surface.
+.It Ic complementary-pmy
+C(\(+-Y) surface.
+.It Ic complementary-i2-y**
+C(I2-Y**) surface.
+.It Ic w-surface
+W surface.
+.It Ic q*-surface
+Q* surface.
+.El
+.Pp
+The TPMS-like SDFs' unit cells are of size 1\(mu1\(mu1.
+.Pp
+If
+.Ar sdf
+is a filename with a recognized extension,
+it is read as a mesh and its SDF is extracted.
+The following extensions are recognized:
+.Pp
+.Bl -tag -width Ds -compact
+.It .obj
+OBJ format, text.
+.It .off
+OFF format, text or binary.
+.It .ply
+PLY format, text or binary.
+.It .stl
+STL format, text or binary.
+.El
+.Pp
+If
+.Ar sdf
+is neither a built-in SDF nor an appropriate filename,
+it is interpreted as an infix equation.
+The implicit variables
+.Cm x Ns , Cm y Ns ,
+and
+.Cm z
+are the point coordinates.
+.Pp
+The supported operators are the following:
+.Pp
+.Bl -tag -width "()" -compact
+.It Cm +
+Unary plus and addition.
+.It Cm -
+Negation and subtraction.
+.It Cm *
+Multiplication.
+.It Cm /
+Division.
+.It Cm ^
+Exponentiation.
+.It Cm ()
+Grouping.
+.El
+.Pp
+The supported functions are the following:
+.Pp
+.Bl -tag -width "sin, sinh, asin, asinh" -compact
+.It Cm abs
+Absolute value.
+.It Cm exp
+Exponential.
+.It Cm log Ns , Cm log2 Ns , Cm log10
+Natural, base-2 and base-10 logarithms.
+.It Cm sqrt Ns , Cm cbrt
+Square and cube roots.
+.It Cm sin Ns , Cm sinh Ns , Cm asin Ns , Cm asinh
+Sine and inverse and hyperbolic variants.
+.It Cm cos Ns , Cm cosh Ns , Cm acos Ns , Cm acosh
+Cosine and inverse and hyperbolic variants.
+.It Cm tan Ns , Cm tanh Ns , Cm atan Ns , Cm atanh
+Tangent and inverse and hyperbolic variants.
+.El
+.Pp
+The supported constants are the following:
+.Pp
+.Bl -tag -width "()" -compact
+.It Cm pi
+Half-circle constant.
+.El
+.Sh SDF OPERATIONS
+The SDF operations are termed unary
+.Pq Ar unop
+or binary
+.Pq Ar binop
+based on how many SDFs
+they act on.
+They apply to the immediately preceding SDFs.
+.Pp
+The unary operations are the following:
+.Pp
+.Bl -tag -width "rotate angle axis" -compact
+.It Ic complement
+Boolean complement.
+.It Ic dilate Ar offset
+Morphologically dilate by
+.Ar offset
+(one component).
+.It Ic erode Ar offset
+Morphologically erode by
+.Ar offset
+(one component).
+.It Ic shell Ar thickness
+Take the shell of specified
+.Ar thickness
+(one component).
+.It Ic translate Ar offsets
+Translate by
+.Ar offsets
+(three components).
+.It Ic scale Ar factors
+Scale by
+.Ar factors
+(three components).
+.It Ic rotate Ar angle axis
+Rotate by
+.Ar angle
+(one component)
+along
+.Ar axis
+(three).
+.El
+.Pp
+Vector components are separated by commas.
+.Pp
+The binary operations are the following:
+.Pp
+.Bl -tag -width "rotate angle axis" -compact
+.It Ic union
+Boolean union.
+.It Ic intersection
+Boolean intersection.
+.It Ic difference
+Boolean difference.
+.El
+.Pp
+The binary operations are all approximate.
+.Pp
+.Nm
+applies an implicit $n$-ary intersection at the end.
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+With a config file with
+.Cm @ Ns Ar file .
+.Pp
+Print a formatted version of the
+.Pa config.prm
+file to standard output,
+using 2-space indents:
+.Pp
+.Dl $ cesogen config.prm
+.Pp
+Same, but with 4-space indents:
+.Pp
+.Dl $ cesogen -s 4 config.prm
+.Pp
+In-place modify the configuration file:
+.Pp
+.Dl $ cesogen -i config.prm
+.Pp
+In-place modify the configuration file,
+creating a backup copy named
+.Pa config.prm.bak :
+.Pp
+.Dl $ cesogen -i.bak config.prm
+.Sh SEE ALSO
+.Lk https://www.dealii.org/current/doxygen/deal.II/classParameterHandler.html "PRM specification"
+.Pp
+TPMS list.
+.Pp
+What else?
+.Sh HISTORY
+The
+.Nm
+utility was written in reponse to a request from the Lethe CFD project
+.Pq Lk https://github.com/lethe-cfd/lethe
+for a way to automatically format PRM files.
+.Sh AUTHORS
+.An Paul A. Patience Aq Mt paul@apatience.com
+.Sh CAVEATS
+Few options exist to customize the formatting style.
+This is by design, in an attempt to simplify the implementation.
+However, since the PRM format is simple,
+adding a few more such options should be possible without complicating
+the implementation too much.
+.Pp
+In-place modification is limited by available memory:
+.Nm
+stores the modified lines in a buffer and writes them after reaching the
+end of each file.
+.Pp
+The names of
+.Ic include Ns d
+PRM files cannot contain leading or trailing spaces and tabs,
+because deal.II trims the argument of
+.Ic include .
+Furthermore,
+deal.II converts any tabs within the argument of
+.Ic include
+to spaces.
+In other words,
+the names of
+.Ic include Ns d
+files cannot contain tabs at all.
+.Nm
+does trim the argument of
+.Ic include ,
+but it does not convert any tabs found within to spaces.
+.Pp
+The following caveats are the result of
+.Nm
+being an
+.Xr awk 1
+script:
+.Bl -bullet
+.It
+Suffixed backups are created by writing out the input one line at a
+time,
+because calling an external utility such as
+.Xr mv 1
+with
+.Xr awk 1 Ns 's
+.Fn system
+function would be less portable.
+.It
+Lines
+.Pq specifically, Ic set Ns No -directive lines
+containing UTF-8 characters are aligned properly only when the
+.Xr awk 1
+program interprets strings as being composed of UTF-8 characters rather
+than bytes.
+.Xr gawk 1
+does this
+.Pq under a UTF-8 locale, and without Fl b ,
+but the other
+.Xr awk 1
+implementations that
+.Nm
+has been tested on don't.
+.El

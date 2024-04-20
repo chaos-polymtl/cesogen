@@ -1,0 +1,82 @@
+#!/bin/awk -f
+#!/usr/bin/env -S awk -Wexec # -*- mode: awk; -*-
+# * get-dependencies — Fetch dependencies listed in qlfiles
+#
+# SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+# SPDX-License-Identifier: MIT
+
+# Usage:
+#
+#   scripts/get-dependencies [QLFILE ...]
+#
+# This script fetches the dependencies, or updates them if they are
+# already fetched, listed in the provided QLFILEs, or in 'qlfile' if
+# none.
+# It installs them into the 'ext' directory, creating it if necessary.
+#
+# Dependencies: curl, git, possibly rsync (see relevant note below)
+
+# Return the last component of the path s.
+function basename(s,   a, n) {
+  n = split(s, a, /\//)
+  return a[n]
+}
+
+BEGIN {
+  if (ARGC <= 1) {
+    ARGV[ARGC++] = "qlfile"
+  }
+  if (system("mkdir -p ext") != 0) {
+    printf("get-dependencies: command failed: 'mkdir -p ext'\n") >"/dev/stderr"
+    exit 1
+  }
+}
+
+{
+  name = ""
+  url = ""
+  path = ""
+  commit = ""
+}
+
+/^git / {
+  name = $2
+  url = $3
+  commit = $5
+  cmd = sprintf("git -C ext/%s pull origin %s || git clone %s ext/%s && git -C ext/%s checkout %s",
+                name, commit, url, name, name, commit)
+  if (system(cmd) != 0) {
+    printf("get-dependencies: command failed: '%s'\n", cmd) >"/dev/stderr"
+    exit 1
+  }
+  next
+}
+
+/^http / {
+  url = $3
+  if (url ~ /(\.tar\.gz|\.tgz)$/) {
+    cmd = sprintf("test -f ext/%s || curl -Lo ext/%s %s && tar -C ext -xzf ext/%s",
+                  basename(url), basename(url), url, basename(url))
+    if (system(cmd) != 0) {
+      printf("get-dependencies: command failed: '%s'\n", cmd) >"/dev/stderr"
+      exit 1
+    }
+    next
+  }
+}
+
+# Meant for local development, so rsync dependency is not an issue.
+/^local / {
+  name = $2
+  path = $3
+  cmd = sprintf("rsync -av --exclude='.*' --delete --delete-excluded %s ext", path, name)
+  if (system(cmd) != 0) {
+    printf("get-dependencies: command failed: '%s'\n", cmd) >"/dev/stderr"
+    exit 1
+  }
+  next
+}
+
+{
+  printf("get-dependencies: unrecognized line: '%s'\n", $0) >"/dev/stderr"
+}

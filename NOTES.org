@@ -1,0 +1,517 @@
+# SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+# SPDX-License-Identifier: MIT
+
+#+title: Notes for Cesogen
+
+* Global error norm for mesh
+Of course, the SDF is really only accurate near the surface, but that's
+all we need if the mesh is similar.
+
+#+begin_src lisp
+;; deal.II has integrate_difference to get the differences,
+;; and compute_global_error which goes from that.
+
+;; (cesogen/mesh:difference mesh exact-sdf :norm-type :l2-norm/:l1-norm/:linfty-norm)
+;; gives d_K = ||u-u_h||_X (u is the exact, d_K is the differences).
+(defun )
+#+end_src
+
+(sdf of the reference geometry)
+
+Barycenter (centroid) of triangle is the average of the 3 vertices.
+
+* Examples
+Can have in examples/ various sample SDFs like @spherical-gyroid, etc.
+Cool!
+
+* Resources
+This has some good information about mesh generation, some tips like
+feature-detecting marching cubes, etc.
+
+https://ls7-gv.cs.tu-dortmund.de/downloads/publications/2005/botsch_thesis.pdf
+
+* Bikeshedding
+** Contour and signed-distance-function should return/accept meshes, not pathnames
+The only reason they were not before is because I was preparing to use
+Python wrappers, where having the input and output pathnames is more
+efficient.
+
+** SERIALIZE ... :IF-EXISTS?
+The problem is that we accept streams too, in which case the option makes no sense.
+
+* Defaults
+but ok so now it means: always write double when possible and well
+supported.
+write binary when possible and well supported.
+also note that stl ascii is implicitly double, but in ply ascii need to
+specify.
+
+* Guix building
+Actually, guix.scm should have same name as module.
+so whiffle is actually doing it sort of wrong.
+the problem is, guix.scm is the name for when using it implicitly.
+Cannot use with -L then.
+But then cannot install sbcl-cesogen:bin in this way.
+Oh... Just put sbcl-cesogen:bin at the end?
+Well, don't know how.
+
+* Format stuff
+** TODO Add format option to allow 64 bit indices, e.g., :format '(:index-size 64).
+PLY cannot automatically increase the size because 64-bit indices are
+not part of the official specification, and for example F3D and PyVista
+do not support them.
+** SOMEDAY Maybe toplevel serialize function can open pathnames
+The problem right now is that the element-type to use for binary and
+text can depend on the format.
+
+At least maybe serialize could always open (don't know about
+deserialize), since that's the one that will open ub8 for binary and
+character for text.
+I won't be changing to octets for text.
+
+* CESOGEN/SERDES
+** TODO Now now
+Ok to recap:
+0. add serialize/deserialize functions to be able to benefit from the ply support.
+1. continue cleaning up ply deserialization.
+0.1 test for fun octet reading with ply. like start writing the parsing functions, etc.
+-- at this point, everything should be fine assuming bivalent streams, so only running on SBCL.
+1. require same line ending for stl as in ply.
+4. start rewriting to run everything in octet streams.
+   should be faster and also more portable.
+   but I can do this later.
+   the code should be more or less the same.
+   just need more parsers.
+1. maybe add the other formats.
+
+
+-1. Require same line ending for everything.
+    This fixes line numbering and possible binary data following line separators.
+    Just differs from PDF, but whatever. I actually like this solution a lot, I can use it for all formats.
+    Using a mix of line separators seems like a bad idea, so rejecting such files I don't mind.
+    It's also pretty easy to fix in such files.
+0. how to unread-byte for the first one anyway in ply?
+   I guess...
+   I guess I know the size, so I can read manually and generate that one manually.
+   do this first, then at least I can parse ply.
+   the rest is just making portable to lisps that don't have bivalent streams.
+   ok for now require an LF, just like PDF.
+   but for these formats it's probably more logical to accept more types, and thus to require
+   them to be consistent, so all CR or all LF or all CRLF.
+   that would allow the line numbering to be correct.
+1. rewrite parse-float to accept any floats. test perf. then rewrite to work on octets.
+2. add a parse-integer that works on octets.
+3. add read-octets-into-until etc., but need to be able to cache last read char.
+4. rewrite stl and test performance.
+5. rewrite ply and test performance.
+
+(for writing, I will not go so far as to write a write-float function.
+maybe in the distant future.
+the problem is more in the parsing anyway, where I cannot use bivalent streams portably.)
+
+** TODO Now
+0. remove optional mgl-pax deps from qlfile and try building.
+   add CL_SOURCE_REGISTRY option to Makefile to build with ext deps.
+0. Write deserializer for PLY.
+     Test with Stanford armadillo.
+     Should I include the armadillo as test data?
+     Maybe a few more meshes too?
+     They could be used as test data, for performance for example. Though I guess Cesogen could be used for that,
+     just generate a large gyroid.
+     Downloading them is risky, moreso than having to download the external dependencies.
+     But how large are they, and what is the license?
+   Maybe write serializers and deserializers for obj and off, just
+   to generalize the way I've written the parsing of STL.
+   When the primitives are written, it's very neat.
+   Write general serialize and deserialize functions with suitable defaults.
+2. Write serialize and deserialize functions, reviewing API of rest of serdes.
+3. Consider reading PLY format. It's non-trivial though.
+   So the writing is already done.
+   I could do a really basic read of the format.
+   I just need to figure out enough of the format to be able to read just triangles
+   and points.
+   I could probably even refuse other kinds of elements, because I can always add
+   them later.
+   meshio would keep them, but I have no way to do so.
+   Users could always go through STL if necessary.
+   This would at least allow Cesogen to store files in PLY, because the minimum
+   it needs is to be able to reread its own files.
+   The tricky part is figuring out where the xyz properties are.
+   Just keep them in memory and read those exact positions for the vertices.
+   But then need to figure out the types allowed.
+   And Other possible property lists.
+   At least vertices and faces are first, so we can skip the rest of the file afterwards.
+   Skip comment lines.
+   But need to keep in mind the types of the ignored properties when reading the binary format.
+   Probably need to make a lambda which will read appropriately.
+
+   Ok the elements and properties can appear in any order.
+   for some reason VTK uses ints, not uints for IDs.
+   But VTK supports 64 bit IDs.
+   But PyVista writes float and int to the file.
+   Hmm....
+   Meshio normalizes to fixed-width types.
+
+   See if meshio supports. Reading seems to support. But writing I believe it doesn't.
+   F3D does not support 64 bit indices in PLY format.
+   But meshio is able to write — haha only uint64.
+   They check int64 and warn and cast, but not uint64.
+   But they accept reading them, I guess.
+   default ints in numpy is int64.
+
+   Also, VTK uses integer IDs.
+   Not unsigned. What should I do?
+
+   What to do...
+   Default PLY to float/int or uint?
+   Well, int vs uint is another thing.
+   But cast directly to float for now?
+   How would I specify it differently?
+   In library it is fine, just provide a different vector kind.
+   But for now the default is array-index and double-float.
+   Keeping in mind that Shinmera's manifolds is ub32.
+   But UGHH libmeshb (gmf) says 32/64 bit but uses integers too.
+   I guess the thing is in software it would simplify the use of
+   everything to use fixnums, e.g., in proximity.
+   Storing it is exactly the same, it's just that the top bit is
+   unused.
+   Well, actually, that means it's fine, I can use array-index
+   but when storing it doesn't really matter, it's just that I can't
+   use the higher order bit on file types that don't support it.
+   But array-index transparently degrades to fixnum, and is actually smaller.
+   OpenGL seems to use unsigneds more often (I looked up tutorial
+   quickly and that's what they used).
+
+   Actually...
+   I suppose when writing you could always cast to the smallest size of integer, if it fits.
+   Then the default would be '32 bit'.
+   Since when reading you can then decide.
+   But how would I decide when reading, later?
+
+   Ok, the only other format I would consider initially is off and obj.
+   So ply, off obj stl.
+
+   Okmeshio fails with short/ushort types, prefers uint16.
+   So stick to fixed widths I guess?
+   Meshio keeps the types, but PyVista converts to int64.
+   But PyVista does not convert the float type when reading.
+   But it converts everything when writing.
+
+   So what I can do:
+   Make sizes when writing the smallest possible.
+   This makes perfect sense, because when reading you can just
+   upcast it.
+   It stores the file in less space.
+   And in fact, that's the thing, the types for the files are
+   just for storage.
+   If you want to do your computations in double you can,
+   but then store as floats.
+   So in fact, probably there should be an option for storage
+   and for computation, as in 'cesogen --scalar-type float64
+   --format ply,[scalar=]float64[,[ordinal=]int64][,text|,binary]'.
+   This way, I can default PLY to giving int64 if it's necessary,
+   and I'll be able to read it back, but if users are using
+   something that is incompatible, they'll need to write to another
+   format, right now STL with Cesogen lol.
+   Ok, I will ask Bruno about the ideal default format for float,
+   but like I said, the default ordinal type can be detected from
+   the inputs.
+   For now, the default float type can be... float32 like PyVista
+   and STL.
+
+   (meshio has the --float-format option to specify the ASCII float format specifier.)
+
+   FIXME AHHH binary gmsh requires double floats.
+   So use doubles where possible??
+
+   Hm, I think VTK by default returns values in double float,
+   but can store the data array in single float and that's what
+   it does by default.
+   In CL that is more annoying to do, because you need to cast everywhere.
+
+   I suppose you could say that since STL is limited to single float,
+   you can live with that, so default to single float,
+   then if you want added precision request double-float.
+   It could be a reasonable default, to do computations on double-float
+   and storage in single-float.
+   Reasonable enough for now, until I ask Bruno what he thinks.
+   And worst case, change it later.
+   I won't mention the types in the article.
+   Ask Bruno what he thinks about uint32 and float32 by default
+   for storage everywhere, even if formats support something else,
+   and request on purpose something else?
+   But there are formats that require doubles too........
+   Maybe use the default for the formats, so try uint32/float32,
+   but if only another allowed, use that.
+
+   HAH there is one thing to be careful: when writing the text file
+   with doubles or floats.
+   Obviously the floats cannot exceed the maximum size.
+   I can leave extra precision, but not the maximum numbers.
+   So cast?
+   And what about STL? I guess with STL I could cast it too?
+   Though it's neat that in STL there's no mention of it so it could
+   be as big as you want.
+1. Actually, try replacing read-from-string with my own parse-float.
+
+4. Benchmark STL reading and writing of a few sample files.
+   Oh, could make a big file with Cesogen.
+   And could set up the benchmarking to compare with ISORFGEN/MESH-STREAM/STL.
+** TODO Remove parse-float
+Building it prints a warning, so it's annoying.
+** TODO Title with -ing or as verb?
+** TODO Common SERIALIZE function that detects based on extension
+Actually I already have one. It's in the isorfgen/mesh-stream/all.
+** TODO Eventually in future, could read from octets
+Since I will have my own float parsing function, I could make it parse
+from octets.
+** TODO Maybe check that vertices are valid from reading functions
+The files could contain invalid data.
+Actually, this could be checked while reading, since you have the size
+of the vertices.
+
+* Imbrex command-line tool
+It would be cool to be able to make it take only what's desired from
+some mesh formats.
+This could be something that doesn't exist.
+For example, take only the triangle-mesh from an advanced format like
+PLY or glTF.
+It would be for meshes, though, so not scenes, so it would always drop
+scene information.
+But it could drop other stuff too.
+
+* File inclusion
+possibilities for names of SDFs:
+
+- name of sdf, e.g., gyroid, sphere, etc.
+- ops: complement, translate, intersection
+- filenames (meshes)
+- equations
+
+Just don't name files with what could be an equation.
+Just add non x,y,z vars.
+
+So precedence:
+- operations: negate union intersection difference dilate erode shell translate scale rotate.
+  these cannot be overridden except by putting a path, e.g., ./negate or /path/to/negate.
+  there will be backwards compatibility problems if I add new operations, but just
+  put a warning, bump the major version, and anyway conflicts are unlikely.
+- name of sdf (gyroid, sphere, etc.) or mesh.
+  however, anyway the meshes always have extension so they cannot get mixed up.
+  but if we accept files for this that are named like gyroid.test,
+  then they can get mixed up.
+  the precedence will just be first in the current directory, then in the eventual config directory.
+
+  so basically the names of the files should be in here.
+  so don't want @file option, no?
+  I can still use @words.
+  But then I need to parse the args list in generate-sdf.
+  oh, this way they can contain leading - without needing to escape.
+  so in the generate sdf, if I find a file, need to check if I need to include the file or parse the mesh.
+
+  But how to detect difference between mesh and gyroid names?
+  And should they have extensions?
+  Possibly it would be simpler for me to start with the @file option, so
+  I don't have to decide on an extension, and which actually allows
+  users to define operations.
+  Because otherwise i would need to figure out a way to replace
+  operations with files, e.g., can have a file with 'scale
+  1/2pi,1/2pi,1/pi'.
+  so that users can define their aliases, e.g., @corners (well, not
+  quite that one, but @isovalue 3.
+  but maybe it would be useful to allow users to define their aliases
+  like corners and then have $1 $2 in the definition).
+
+   I suppose we could detect by parsing the file whether it's a command or not.
+   so we could transparently add command support.
+
+   Whatever, for now it's safer to have @.
+   Later I can extend it, but there's no point right now.
+
+* Command-line interface
+** Subcommands or not?
+Ask Bruno.
+
+Is Cesogen going to become complicated enough to merit having
+subcommands?
+For example, =cesogen generate sdf...= and =cesogen info mesh.stl=.
+But is info the only one that would be useful?
+TriMesh2 had several different related commands.
+But Cesogen will not (or should not) ever get mesh processing tools.
+That would better belong in a separate tool.
+If I need such a tool, I could write one, especially since I am going to
+be writing Imbrex eventually.
+Maybe the tool could just be called Imbrex.
+
+The error calculation *is* part of Cesogen, because it requires the SDF
+to be given.
+
+But how to give the error as an option?
+
+Ask Bruno for names of TPMSs (surface suffix or not?).
+And also for what the best way to give the error checking option.
+Was Bruno saying that I could calculate the curvature and stuff?
+I mean that could go into a separate tool.
+If the SDF related info we need is a lot, maybe a subcommand is better.
+
+Timing information is just for fun.
+Could help with benchmarking.
+But that needs to be part of the generation, so does not merit a separate command.
+
+I guess just number of triangles... I mean that could be separate anyway.
+Or in a log command of performance.
+
+man:gpg(1) has --status-fd and --status-file to write to places.
+--log-file too.
+man:git-daemon(1) has --pid-file
+
+I suppose it doesn't matter if we have to invoke several times
+Cesogen to get the error on many meshes,
+because the parsing of the SDF is instant.
+
+I guess the question is: should it be a separate step.
+Yes, because you can also then check the error of many other meshes.
+And it takes probably some time.
+
+cesogen --reference-mesh lala.stl bunny.stl gyroid
+
+If it is a separate step, then presumably it could be used in a separate subcommand.
+
+cesogen error
+
+--global-error? L1 L2 Linfty H1
+
+I mean, cesogen --list-sdfs would be fine; it does not have to be a subcommand.
+cesogen --compute-error[-on]/-E refmesh.stl sdf...?
+But how to decide which error to compute?
+And if we're computing other statistics, then maybe a subcommand would be better.
+
+* Bikeshedding
+Could try KD-trees or other to make SDF even faster.
+Could even implement many variants.
+But there seems to be little point in not keeping the current one...
+Suck it up.
+The point-triangle distance in TMD seems lifted straight from an algorithms textbook.
+If I can find the same algorithm, then I can just say it's from that, and no need
+to put the license for that part.
+
+vtk has ImplicitPolyDataDistance for the SDF.
+And has a EvaluteFunction and also EvaluateFunctionAndGetClosestPoint.
+
+Possibly...
+What if I do
+(sdf p :fill-point (make-array 3...))
+
+Or maybe just return two values.
+
+TMD Result struct has distance, nearest point, nearest entity and triangle id.
+Now, the thing is, I suspect that allocating an extra point each time might be slower.
+
+(signed-distance-function mesh :return '(:...?')
+At the same time, if the traversal requires the creation of some points,
+then it might be negligible at the end of the day.
+
+Benchmark this. Just return a placeholder vector as second argument.
+
+In C++, there is no need to allocate the Result.
+In Common Lisp to return a struct like that it would have to be allocated,
+which is gratuitous allocation.
+So it would definitely be multiple values.
+dist, then closest-point, I don't really see what the need for closest-entity would be,
+and triangle id...
+Well, VTK doesn't return those.
+So I could return just the dist and closest-point.
+
+
+;; TODO MANIFOLDS:FACE-NORMALS takes an optional output vector.
+;; Maybe I should do that here too.
+;; And maybe for distance-function too, the last optional argument,
+;; which is created by default.
+;; Or keyword?
+
+* Tasks
+** CESOGEN/CONTRIB/F3D
+*** TODO Add option to render mesh in currently running F3D session
+:REUSE or :OPEN-IN-EXISTING?
+
+* Design considerations
+** CESOGEN/MESH
+- Convert data to right element types in point and cell data?
+- Allow anything, including non-vector data?
+- eql or equal hash tables?
+  blithely converting strings to symbols is not super when reading formats.
+
+#+begin_src lisp
+(defvar *mesh*)
+(setf *mesh* (cesogen:make-triangle-mesh
+              #(0 0 0 1 0 0 0 1 0 0 0 1)
+              #(0 1 2 0 1 3 0 2 3 1 2 3)
+              :point-data #.(alexandria:alist-hash-table
+                             '(("distance" . #(1 2 3 4)))
+                             :test 'equal)
+              :cell-data #.(alexandria:alist-hash-table
+                            '(("distance" . #(4 3 2 1)))
+                            :test 'equal)))
+#+end_src
+** Cesogen CLI
+*** MAYBE Add --render option which invokes CESOGEN/CONTRIB/F3D:RENDER
+** General
+*** Column headers and database naming
+note: underscores better when case insensitive, like sql.
+see <https://joelostblom.com/my-posts/2017-07-16-on-column-names/>.
+Article says postgresql, mysql using underscores (because case
+insensitive), and pandas and seaborn too.
+It links:
+<https://stackoverflow.com/questions/7662/database-table-and-column-naming-conventions>
+and <http://www.sqlstyle.guide/#columns> among others.
+(https://www.sqlstyle.guide/)
+
+https://stackoverflow.com/questions/338156/table-naming-dilemma-singular-vs-plural-names
+https://google.github.io/styleguide/jsoncstyleguide.xml?showone=Singular_vs_Plural_Property_Names#Singular_vs_Plural_Property_Names
+*** Boolean argument naming
+Boolean arguments should answer the question 'should it X?'
+If no verb, then the verb is 'to be'.
+:verbose -> 'should it be verbose?'
+:show-edges -> 'should it show edges?'
+So for ambient occlusion, it must be :enable-ambient-occlusion.
+*** TODO Decide whether to add -p suffix to boolean arguments
+Like the SICL project and offshoots do.
+Would need to change many places in my code though.
+
+Ok, it seems to me like most of CL actually uses -p even when singular
+arguments.
+For example, subtypep returns subtype-p and valid-p, in the same line.
+So it seems like for variables, the hyphenated version is more common,
+even when it is one word.
+
+And there's also DIGIT-CHAR-P which returns a useful value.
+
+I do not yet know if any CL functions take keywords with the trailing
+-p, I just know :from-end does not have the trailing -p.
+Obviously CL is not super consistent, since *print-pretty* and company
+do not have -p, but SICL has defvars with -p.
+
+Stuff that is weird is for example:
+- :debug format (an example I invented) where format can be NIL for
+  none, a keyword for some, and t for the default.
+  After all, t is *standard-output* in format, so it is not unheard of.
+- serialize :header t or :header '(a b c).
+  Here I managed to spin the documentation as if providing explicit
+  aliases for the header is normal, and t is just a convenience for
+  using the same names.
+
+*** Option/properties arguments
+Python Arrow has 'properties' args for configuration options.
+** CESOGEN/CONTRIB/TABULAR
+*** HEADER argument
+Use HEADER, HEADER-P or HEADER-P plus NEW-COLUMNS for aliases (Polars
+read_csv has new_columns to rename them when reading)?
+*** Generic functions and not
+Rucksack has deserialize as a regular function and deserialize-contents
+as the generic version.
+
+* Bugs
+** F3D
+*** Sometimes F3D locks up, when I try to reload the mesh with up or down
+Hmm, actually it might be that it was looking for all the meshes in the
+current directory to load them.

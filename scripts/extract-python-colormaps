@@ -1,0 +1,273 @@
+#!/usr/bin/env python
+# * extract-python-colormaps — Extract Python colormaps into ParaView format
+#
+# SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+# SPDX-License-Identifier: MIT
+
+"""Extract Python colormaps into ParaView format.
+
+Recommended usage::
+
+   scripts/extract-python-colormaps -r 6 -o contrib
+
+This script extracts the colormaps of Matplotlib [1]_, Colorcet [2]_ and
+cmocean [3]_ into the JSON format supported by ParaView [4]_, storing
+them in the directory specified by ``-o``, creating it if necessary.
+
+Dependencies
+------------
+
+- Required: matplotlib, numpy, python>=3.8 (for ``Final``)
+- Optional: colorcet, cmocean
+
+.. [1] https://matplotlib.org/stable/users/explain/colors/colormaps.html
+.. [2] https://colorcet.holoviz.org/user_guide/index.html
+.. [3] https://matplotlib.org/cmocean/
+.. [4] https://github.com/Kitware/ParaView/blob/v5.11.2/Remoting/Views/ColorMaps.json
+
+"""
+
+# It might be practical to allow specifying specific colormaps, e.g.,
+# ‘matplotlib:plasma’, to extract only those.
+# However, should each argument be extracted into a separate file, e.g.,
+# matplotlib-plasma.json or matplotlib-plasma-colormap.json, or into the
+# usual source file?
+#
+# This leads to the question of whether the current behavior of
+# extracting into separate files should be modified.
+# The colormaps could be concatenated and written to standard output
+# with an option like ‘-o -’.
+#
+# For now, specific colormaps can be selected via postprocessing with jq
+# or a similar tool:
+#
+#   jq '.[] | select(.Name=="viridis")' matplotlib-colormaps.json
+
+import argparse
+import copy
+import json
+import os
+import pathlib
+import sys
+from typing import Any, Final, Optional
+
+import matplotlib
+import numpy as np
+
+
+def extract_cmap(
+    cmap: matplotlib.colors.Colormap, num_colors: Optional[int] = None
+) -> tuple[str, np.ndarray[Any, np.dtype[np.float64]]]:
+    """Extract the name and color points from the colormap.
+
+    The color points are extracted into an `np.ndarray` of shape ``(n, 4)``,
+    where the first column is a scalar ranging from 0 to 1 and the other
+    columns are the red, green and blue components of the color.
+
+    Parameters
+    ----------
+    cmap : matplotlib.colors.Colormap
+        The colormap to extract.
+    num_colors : int, optional
+        The number of color points to generate.
+        If missing and `cmap` is a `matplotlib.colors.ListedColormap`,
+        return the colormap's colors.
+        Otherwise, generate the specified number of color points, or 256
+        if missing.
+
+    Returns
+    -------
+    tuple(string, np.ndarray)
+        Name and color points.
+    """
+    if isinstance(cmap, matplotlib.colors.ListedColormap) and num_colors is None:
+        scalars = np.linspace(0, 1, len(cmap.colors))
+        points = np.hstack((scalars[:, np.newaxis], cmap.colors))
+    else:
+        num_colors = num_colors if num_colors is not None else 256
+        scalars = np.linspace(0, 1, num_colors)
+        points = np.fromiter(
+            ([x, *cmap(x)[:3]] for x in scalars), dtype=np.dtype((np.float64, 4))
+        )
+    return (cmap.name, points)
+
+
+def serialize_colormaps(
+    cmaps: list[matplotlib.colors.Colormap],
+    path: str | pathlib.Path,
+    num_colors: int = 256,
+    force_num_colors: bool = False,
+    round_decimals: Optional[int] = None,
+) -> None:
+    """Serialize the colormaps to `path` in ParaView-compatible JSON.
+
+    Parameters
+    ----------
+    cmaps : list[matplotlib.colors.Colormap]
+        The colormaps to serialize.
+    path : str | pathlib.Path
+        Path of file to serialize to.
+    num_colors : int, optional, default: 256
+        Number of color points to generate for colormaps of type other
+        than `matplotlib.colors.ListedColormap`.
+    force_num_colors : bool, default: False
+        Force generating `num_colors` points even for colormaps of type
+        `matplotlib.colors.ListedColormap`.
+    round_decimals : int, optional
+        Number of decimal places to round scalar and color values to.
+        If missing, do not round.
+    """
+    out_cmaps = []
+    for cmap in cmaps:
+        if isinstance(cmap, matplotlib.colors.ListedColormap) and not force_num_colors:
+            num_colors = None
+        name, points = extract_cmap(cmap, num_colors)
+        if round_decimals is not None:
+            points.round(round_decimals, points)
+        out_cmaps.append({"Name": name, "RGBPoints": points.flatten().tolist()})
+    with open(path, "w", encoding="utf-8") as f:
+        # Use most compact representation to save space, because the
+        # generated files are sizable.
+        json.dump(out_cmaps, f, separators=(",", ":"), sort_keys=True)
+
+
+KNOWN_SOURCES: Final[list[str]] = ["matplotlib", "colorcet", "cmocean"]
+
+# Importing the other sources adds to Matplotlib's registry, so store
+# the original.
+MATPLOTLIB_COLORMAPS: Final[matplotlib.cm.ColormapRegistry] = copy.deepcopy(
+    matplotlib.colormaps
+)
+
+
+def colormaps_from_source(source: str) -> Optional[list[matplotlib.colors.Colormap]]:
+    """Return the colormaps from `source`.
+
+    Parameters
+    ----------
+    source : str
+        The colormap source.
+        Known sources are listed in `KNOWN_SOURCES`, though except for
+        Matplotlib, their presence is not guaranteed.
+
+    Returns
+    -------
+    list[matplotlib.colors.Colormap] | None
+        The colormaps, if any.
+    """
+    if source == "matplotlib":
+        return MATPLOTLIB_COLORMAPS.values()
+    if source == "colorcet":
+        try:
+            import colorcet
+
+            found = []
+            cmaps = []
+            # Contains aliases, for example:
+            #
+            #   colorcet.cm.CET_C1.name == colorcet.cm.cyclic_mrybm_35_75_c68.name
+            for cmap in colorcet.cm.values():
+                if cmap.name not in found:
+                    found.append(cmap.name)
+                    cmaps.append(cmap)
+            return cmaps
+        except ImportError:
+            return None
+    if source == "cmocean":
+        try:
+            import cmocean
+
+            return cmocean.cm.cmap_d.values()
+        except ImportError:
+            return None
+    return None
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="extract-python-colormaps",
+        description="""Extract the colormaps of various Python libraries
+        into the JSON format supported by ParaView, storing them in the
+        directory specified by '-o', creating it if necessary.
+        Known sources are 'matplotlib', 'colorcet' and 'cmocean'.""",
+        add_help=False,
+    )
+    parser.add_argument("--help", action="help", help="show this help message and exit")
+    parser.add_argument(
+        "-f",
+        action="store_true",
+        help="force generating NUM-COLORS points even for ListedColormaps",
+        dest="force_num_colors",
+    )
+    parser.add_argument(
+        "-n",
+        default="256",
+        type=int,
+        help=(
+            "number of color points to generate for non-ListedColormaps (default: 256)"
+        ),
+        metavar="NUM-COLORS",
+        dest="num_colors",
+    )
+    parser.add_argument(
+        "-o",
+        default=".",
+        type=lambda path: pathlib.Path(path).resolve(),
+        help="directory to store the colormaps in (default: '.')",
+        metavar="OUTPUT-DIRECTORY",
+        dest="output_directory",
+    )
+    parser.add_argument(
+        "-r",
+        type=int,
+        help=(
+            "number of decimal places to round scalar and color values to (default: no "
+            "rounding)"
+        ),
+        metavar="ROUND-DECIMALS",
+        dest="round_decimals",
+    )
+    parser.add_argument(
+        "-v", action="store_true", help="print diagnostic messages", dest="verbose"
+    )
+    parser.add_argument(
+        "sources",
+        nargs="*",
+        default=KNOWN_SOURCES,
+        help="source of colormaps (default: all known)",
+        metavar="SOURCE",
+    )
+    args = parser.parse_args()
+    os.makedirs(args.output_directory, exist_ok=True)
+    for source in args.sources:
+        if source not in KNOWN_SOURCES:
+            print(
+                f"extract-python-colormaps: skipping unknown source {repr(source)}",
+                file=sys.stderr,
+            )
+            continue
+        cmaps = colormaps_from_source(source)
+        if cmaps is None:
+            print(
+                "extract-python-colormaps: "
+                f"could not import {repr(source)}, skipping its colormaps",
+                file=sys.stderr,
+            )
+            continue
+        if args.verbose:
+            print(
+                "extract-python-colormaps: "
+                f"extracting {len(cmaps)} {repr(source)} colormaps",
+                file=sys.stderr,
+            )
+        serialize_colormaps(
+            cmaps,
+            args.output_directory / (source + "-colormaps.json"),
+            args.num_colors,
+            args.force_num_colors,
+            args.round_decimals,
+        )
+
+
+if __name__ == "__main__":
+    main()
