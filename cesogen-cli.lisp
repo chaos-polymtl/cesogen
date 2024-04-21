@@ -35,6 +35,14 @@
     :long-name "backtrace"
     :key :backtrace)
    (clingon:make-option
+    :choice
+    :description "contouring method"
+    :short-name #\m
+    :parameter "METHOD"
+    :initial-value "tmc"
+    :key :method
+    :items '("tmc" "mt" "vtk-mc"))
+   (clingon:make-option
     :filepath
     :description "path to output file"
     :short-name #\o
@@ -137,7 +145,9 @@
                     (format-bounds nil (spacing grid)))
             (format *error-output* "cesogen: grid dimensions: ~{~A~^ ~}~%"
                     (coerce (dimensions grid) 'list)))
-          (serialize (contour grid sdf)
+          (serialize (contour grid sdf :method (intern (string-upcase
+                                                        (clingon:getopt cmd :method))
+                                                       '#:keyword))
                      (pathname (clingon:getopt cmd :output-file))))))))
 
 (defun top-level/command ()

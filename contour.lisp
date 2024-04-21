@@ -209,10 +209,12 @@ See @CESOGEN-CONTOUR.")
 
 ;;;** Contouring
 
-(declaim (ftype (function (mesh:uniform-mesh (or function vector))
+(declaim (ftype (function (mesh:uniform-mesh
+                           (or function vector)
+                           &key (:method (member :tmc :mt :vtk-mc)))
                           (values mesh:triangle-mesh &optional))
                 contour))
-(defun contour (grid field)
+(defun contour (grid field &key (method :tmc))
   "Contour the FIELD defined on GRID.
 
 This operation is also variously termed the polygonization, extraction,
@@ -271,50 +273,63 @@ the 3D case)."
                      (incf i nc)
                      (incf i nc)
                      (setf r 1)))))
-      (multiple-value-bind (points cells)
-          (polygonize/tmc closed-values
-                           (make-instance
-                            'mesh:uniform-mesh
-                            :origin (map '(vector double-float) #'- origin spacing)
-                            :spacing spacing
-                            :dimensions (make-array 3 :element-type 'array-length
-                                                      :initial-contents (list nc nr ns)))
-                           0d0)
-        (mesh:make-triangle-mesh points cells))
-      #+(or)
-      (uiop:with-temporary-file (:pathname values-file :type "npy")
-        (numpy-file-format:store-array closed-values values-file)
-        (uiop:with-temporary-file (:pathname points-file :type "npy")
-          (uiop:with-temporary-file (:pathname cells-file :type "npy")
-            (let ((cmd (list "python" "-c"
-                             ;; The mesh is returned with flipped normals,
-                             ;; so negate the values array when reading.
-                             (format
-                              nil
-                              "import numpy as np~@
-                               import pyvista as pv~@
-                               grid = pv.ImageData(dimensions=(~A, ~A, ~A), ~
-                                                   spacing=(~,,,,,,'EE, ~,,,,,,'EE, ~,,,,,,'EE), ~
-                                                   origin=(~,,,,,,'EE, ~,,,,,,'EE, ~,,,,,,'EE))~@
-                               grid.point_data['values'] = -np.load(~S)~@
-                               mesh = grid.contour([0], method='marching_cubes')~@
-                               np.save(~S, np.require(mesh.points.flatten(), dtype=np.float64), ~
-                                       allow_pickle=False)~@
-                               np.save(~S, mesh.faces.reshape(-1,4)[:,1:].flatten(), ~
-                                       allow_pickle=False)~%"
-                              nc nr ns
-                              (aref spacing 0) (aref spacing 1) (aref spacing 2)
-                              (- (aref origin 0) (aref spacing 0))
-                              (- (aref origin 1) (aref spacing 1))
-                              (- (aref origin 2) (aref spacing 2))
-                              (pathname-utils:native-namestring values-file)
-                              (pathname-utils:native-namestring points-file)
-                              (pathname-utils:native-namestring cells-file)))))
-              (uiop:run-program cmd :error-output *error-output*)
-              (make-instance 'mesh:triangle-mesh
-                             :points (numpy-file-format:load-array points-file)
-                             :cells (coerce (numpy-file-format:load-array cells-file)
-                                            '(vector array-index))))))))))
+      (ecase method
+        (:tmc
+         (multiple-value-bind (points cells)
+             (polygonize/tmc closed-values
+                             (make-instance
+                              'mesh:uniform-mesh
+                              :origin (map '(vector double-float) #'- origin spacing)
+                              :spacing spacing
+                              :dimensions (make-array 3 :element-type 'array-length
+                                                        :initial-contents (list nc nr ns)))
+                             0d0)
+           (mesh:make-triangle-mesh points cells)))
+        (:mt
+         (multiple-value-bind (points cells)
+             (polygonize closed-values
+                         (make-instance
+                          'mesh:uniform-mesh
+                          :origin (map '(vector double-float) #'- origin spacing)
+                          :spacing spacing
+                          :dimensions (make-array 3 :element-type 'array-length
+                                                    :initial-contents (list nc nr ns)))
+                         0d0)
+           (mesh:make-triangle-mesh points cells)))
+        (:vtk-mc                        ; Implementation of Lorensen's algorithm
+         (uiop:with-temporary-file (:pathname values-file :type "npy")
+           (numpy-file-format:store-array closed-values values-file)
+           (uiop:with-temporary-file (:pathname points-file :type "npy")
+             (uiop:with-temporary-file (:pathname cells-file :type "npy")
+               (let ((cmd (list "python" "-c"
+                                ;; The mesh is returned with flipped normals,
+                                ;; so negate the values array when reading.
+                                (format
+                                 nil
+                                 "import numpy as np~@
+                                  import pyvista as pv~@
+                                  grid = pv.ImageData(dimensions=(~A, ~A, ~A), ~
+                                                      spacing=(~,,,,,,'EE, ~,,,,,,'EE, ~,,,,,,'EE), ~
+                                                      origin=(~,,,,,,'EE, ~,,,,,,'EE, ~,,,,,,'EE))~@
+                                  grid.point_data['values'] = -np.load(~S)~@
+                                  mesh = grid.contour([0], method='marching_cubes')~@
+                                  np.save(~S, np.require(mesh.points.flatten(), dtype=np.float64), ~
+                                          allow_pickle=False)~@
+                                  np.save(~S, mesh.faces.reshape(-1,4)[:,1:].flatten(), ~
+                                          allow_pickle=False)~%"
+                                 nc nr ns
+                                 (aref spacing 0) (aref spacing 1) (aref spacing 2)
+                                 (- (aref origin 0) (aref spacing 0))
+                                 (- (aref origin 1) (aref spacing 1))
+                                 (- (aref origin 2) (aref spacing 2))
+                                 (pathname-utils:native-namestring values-file)
+                                 (pathname-utils:native-namestring points-file)
+                                 (pathname-utils:native-namestring cells-file)))))
+                 (uiop:run-program cmd :error-output *error-output*)
+                 (make-instance 'mesh:triangle-mesh
+                                :points (numpy-file-format:load-array points-file)
+                                :cells (coerce (numpy-file-format:load-array cells-file)
+                                               '(vector array-index))))))))))))
 
 ;;;* FIXME Check the rest
 ;;; Maybe don't keep all the documentation, put it as comments instead.
