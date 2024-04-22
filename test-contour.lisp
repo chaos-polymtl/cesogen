@@ -277,10 +277,9 @@
   (time (contour* grid field 801.3d0)))
 
 #+(or)
-(benchmark:with-timing (10)
-  (multiple-value-bind (grid field) (parse-f64-sdf *converted-reference-skull-file*)
+(multiple-value-bind (grid field) (parse-f64-sdf *converted-reference-skull-file*)
+  (benchmark:with-timing (20)
     (contour* grid field 801.3d0)))
-
 
 #+(or)                                  ; 940 ms
 (uiop:with-temporary-file (:pathname pathname :type "off")

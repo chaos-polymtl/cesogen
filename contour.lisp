@@ -30,6 +30,10 @@ See @CESOGEN-CONTOUR.")
 (deftype array-index ()
   '(unsigned-byte 32))
 
+(declaim (inline logande2))
+(defun logande2 (integer1 integer2)
+  (eql (logand integer1 integer2) integer2))
+
 (defmacro with-known-inefficiencies (&body body)
   `(locally (declare #+sbcl (sb-ext:muffle-conditions sb-ext:compiler-note))
      ,@body))
@@ -1501,6 +1505,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
          ;; Into a global thing.
          ;; Where the global thing is the actual points and normals.
          (current-vert-indices (make-array 12 :element-type 'array-index))
+         (tri-indices (make-array 6 :element-type 'array-index)) ; somewhere in p-slice
          ;; p-slice
          (gei-pattern 670526590282893600)
          (e-coord (make-array 12 :element-type 'double-float))
@@ -1529,7 +1534,17 @@ Indexed by `(+ (* case 16) + triangle)`.")
              ;; Presumably, since contour index is in [0..3],
              ;; however I have not yet seen an n-contours of 4.
              ((integer 0 4) n-contours))
-    (labels ((add-triangle (i0 i1 i2)
+    (labels ((logande2-int (integer1 integer2)
+               (if (logande2 integer1 integer2) 1 0))
+             (gvi (i)                   ; global vertex indices
+               (aref current-vert-indices i))
+             ((setf gvi) (new-value i)
+               (setf (aref current-vert-indices i) new-value))
+             (evi (i)                   ; extra vertex indices
+               (aref tri-indices i))
+             ((setf evi) (new-value i)
+               (setf (aref tri-indices i) new-value))
+             (add-triangle (i0 i1 i2)
                (let ((length (length triangles)))
                  (declare ((vector array-index) triangles))
                  (with-known-inefficiencies
@@ -1586,17 +1601,35 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                (+ (logand (ash sizes -0) #xF)
                                   (logand (ash sizes -4) #xF)
                                   (logand (ash sizes -8) #xF))))))))
-             (contour-edge (contour pos)
+             (cei (contour pos)
                (let ((e (contour-edge-shift contour pos)))
                  (logand (ash %contour-data (- e)) #xF)))
-             ((setf contour-edge) (new-value contour pos)
+             ((setf cei) (new-value contour pos)
                (let ((e (contour-edge-shift contour pos)))
                  (setf %contour-data (logior (logandc2 %contour-data
                                                        (ash #xF e))
                                              ;; TODO: What is the max new-value, rather.
                                              (the (unsigned-byte 64)
-                                                  (ash new-value e)))))))
-      (declare (inline add-triangle))
+                                                  (ash new-value e))))))
+             (cegvi (contour i)
+               (gvi (cei contour i)))
+             (distance-ring-ints-modulo (d1 d2) ; name??
+               (declare ((integer 0 (6)) d1 d2))
+               (let ((r (abs (- d1 d2))))      ; [0..5]
+                 (if (> r 2) (- 6 r) r)))      ; [0..3]
+             (midpoint-ring-int-modulo (d1 d2) ; [0..5]
+               (declare ((integer 0 (6)) d1 d2))
+               (let ((dmin (min d1 d2))
+                     (dmax (max d1 d2)))
+                 (if (eql dmin (mod (+ 2 dmax) 6))
+                     (mod (1+ dmax) 6)
+                     (* 1/2 (+ dmin dmax)))))
+             (n-qsols-face (f q-sol)
+               (ecase f
+                 (0 (+ (logande2-int q-sol #x05) (logande2-int q-sol #x0A)))
+                 (1 (+ (logande2-int q-sol #x11) (logande2-int q-sol #x22)))
+                 (2 (+ (logande2-int q-sol #x18) (logande2-int q-sol #x24))))))
+      (declare (inline logande2-int gvi (setf gvi) evi (setf evi) cegvi))
       ;; To be perfectly clear, I wrote DO-GRID-CUBES as part of my
       ;; unreleased ISORFGEN/GRID package, and adjusted it to depend on
       ;; no other functions for use in CESOGEN/CONTOUR, way before
@@ -1670,7 +1703,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                                  (t (/ (- isovalue f0) (- f1 f0))))))
                                    (declare ((integer 0 (8)) v0 v1))
                                    (setf (gethash global-edge-index vertex-table) global-vert-index
-                                         (aref current-vert-indices eg) global-vert-index)
+                                         (gvi eg) global-vert-index)
                                    ;; Could count the offset manually rather than
                                    ;; using the fill pointer.
                                    (with-known-inefficiencies
@@ -1686,19 +1719,14 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                          (vlerp-into normals cube-gradients cube-gradients l
                                                      :out-start out-start :start1 3*v0 :start2 3*v1)
                                          (nvnormalize* normals :start out-start))))))
-                                (t (setf (aref current-vert-indices eg) global-vert-index)))))
+                                (t (setf (gvi eg) global-vert-index)))))
              ;; Compute triangles
              (loop for tind below 16 by 3
                    for tri-index from (* 16 intersection-case) by 3
                    unless (minusp (aref +mc-triangle-cases+ tri-index))
-                     do #+(or)
-                        (format t "tri ~A ~A ~A~%"
-                                (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 2)))
-                                (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 1)))
-                                (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 0))))
-                        (add-triangle (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 2)))
-                                      (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 1)))
-                                      (aref current-vert-indices (aref +mc-triangle-cases+ (+ tri-index 0))))))
+                     do (add-triangle (gvi (aref +mc-triangle-cases+ (+ tri-index 2)))
+                                      (gvi (aref +mc-triangle-cases+ (+ tri-index 1)))
+                                      (gvi (aref +mc-triangle-cases+ (+ tri-index 0))))))
             (t
              ;; (format t "p_slice~%")
              #+(or)
@@ -1759,7 +1787,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                           (3*v0 (* 3 v0))
                                           (3*v1 (* 3 v1)))
                                      (setf (gethash global-edge-index vertex-table) global-vert-index
-                                           (aref current-vert-indices eg) global-vert-index)
+                                           (gvi eg) global-vert-index)
                                      ;; Could count the offset manually rather than
                                      ;; using the fill pointer.
                                      (with-known-inefficiencies
@@ -1775,7 +1803,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                            (vlerp-into normals cube-gradients cube-gradients (aref e-coord eg)
                                                        :out-start out-start :start1 3*v0 :start2 3*v1)
                                            (nvnormalize* normals :start out-start))))))
-                                  (t (setf (aref current-vert-indices eg) global-vert-index))))))
+                                  (t (setf (gvi eg) global-vert-index))))))
              #+(or)
              (format t "verts ~{~A ~}~%" (coerce current-vert-indices 'list))
              ;; Compute oriented contours
@@ -1881,12 +1909,12 @@ Indexed by `(+ (* case 16) + triangle)`.")
                        ;; Could that be the maximum and the reason
                        ;; for requiring a nibble's width?
                        with pos of-type (integer 0 (15)) = 0
-                       initially (setf (contour-edge n-contours pos) e-start)
+                       initially (setf (cei n-contours pos) e-start)
                        until (eql e-to e-start)
                        do (incf pos)
                        #+(or)
                          (format t "E-START ~A E-TO ~A~%" e-start e-to)
-                         (setf (contour-edge n-contours pos) e-to
+                         (setf (cei n-contours pos) e-to
                                e-from e-to
                                e-to (segment e-from 0))
                          (unset-segment e-from)
@@ -1997,9 +2025,9 @@ Indexed by `(+ (* case 16) + triangle)`.")
                               for contour below n-contours
                               ;; do (format t "~S ~S~%" uc-min uc-max)
                               when (eql 3 (contour-size contour))
-                                do (let* ((e0 (contour-edge contour 0))
-                                          (e1 (contour-edge contour 1))
-                                          (e2 (contour-edge contour 2))
+                                do (let* ((e0 (cei contour 0))
+                                          (e1 (cei contour 1))
+                                          (e2 (cei contour 2))
                                           (u-e0 (e-vert e0 0))
                                           (u-e1 (e-vert e1 0))
                                           (u-e2 (e-vert e2 0)))
@@ -2007,417 +2035,234 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                                (< uc-max (min u-e0 u-e1 u-e2 2d0)))
                                        ;; FIXME: no masking?
                                        (setf %not-tunnel contour)
-                                       (add-triangle (aref current-vert-indices e0)
-                                                     (aref current-vert-indices e1)
-                                                     (aref current-vert-indices e2))
-                                       #+(or)
-                                       (format t "tri ~A ~A ~A not tunnel~%"
-                                               (aref current-vert-indices e0)
-                                               (aref current-vert-indices e1)
-                                               (aref current-vert-indices e2))))))
-                      ;; blah
-                      (let ((tri-indices (make-array 6 :element-type 'array-index)))
-                        (loop for i below 6
-                              for 3*i = (* 3 i)
-                              for u = (aref hvt (+ 3*i 0))
-                              for v = (aref hvt (+ 3*i 1))
-                              for w = (aref hvt (+ 3*i 2))
-                              do (macrolet ((c (points point-index coord-index)
-                                              `(aref ,points ,(+ coord-index (* 3 point-index))))
-                                            ;; This looks similar to a trilinear interpolation.
-                                            ;; Actually, this is exactly a trilinear interpolation.
-                                            ;; I should implement it somewhere more convenient,
-                                            ;; since I use it also elsewhere.
-                                            ;; Need to make a nice interface-like macro.
-                                            (compute (ps ci)
-                                              `(+ (* (- 1 w)
-                                                     (+ (* (- 1 v)
-                                                           (+ (c ,ps 0 ,ci) (* u (- (c ,ps 1 ,ci) (c ,ps 0 ,ci)))))
-                                                        (* v
-                                                           (+ (c ,ps 2 ,ci) (* u (- (c ,ps 3 ,ci) (c ,ps 2 ,ci)))))))
-                                                (* w
+                                       (add-triangle e0 e1 e2)))))
+                      ;; (fill tri-indices 0) ; Maybe unnecessary
+                      (loop for i below 6
+                            for 3*i = (* 3 i)
+                            for u = (aref hvt (+ 3*i 0))
+                            for v = (aref hvt (+ 3*i 1))
+                            for w = (aref hvt (+ 3*i 2))
+                            do (macrolet ((c (points point-index coord-index)
+                                            `(aref ,points ,(+ coord-index (* 3 point-index))))
+                                          ;; This looks similar to a trilinear interpolation.
+                                          ;; Actually, this is exactly a trilinear interpolation.
+                                          ;; I should implement it somewhere more convenient,
+                                          ;; since I use it also elsewhere.
+                                          ;; Need to make a nice interface-like macro.
+                                          (compute (ps ci)
+                                            `(+ (* (- 1 w)
                                                    (+ (* (- 1 v)
-                                                         (+ (c ,ps 4 ,ci) (* u (- (c ,ps 5 ,ci) (c ,ps 4 ,ci)))))
+                                                         (+ (c ,ps 0 ,ci) (* u (- (c ,ps 1 ,ci) (c ,ps 0 ,ci)))))
                                                       (* v
-                                                         (+ (c ,ps 6 ,ci) (* u (- (c ,ps 7 ,ci) (c ,ps 6 ,ci))))))))))
-                                   (let ((j (length points)))
-                                     (declare ((array double-float (*)) points normals))
-                                     (with-known-inefficiencies
-                                       (setf points (extend-vector points 3)
-                                             (aref tri-indices i) (floor j 3)
-                                             (aref points (+ j 0)) (compute corners 0)
-                                             (aref points (+ j 1)) (compute corners 1)
-                                             (aref points (+ j 2)) (compute corners 2))
-                                       (unless (null gradient)
-                                         (setf normals (extend-vector normals 3)
-                                               (aref normals (+ j 0)) (compute cube-gradients 0)
-                                               (aref normals (+ j 1)) (compute cube-gradients 1)
-                                               (aref normals (+ j 2)) (compute cube-gradients 2))
-                                         (nvnormalize* normals :start j))))))
-                        ;; TODO: tri-con is more like a ub8 or something.
-                        ;; Also, what is the meaning of the name...? Connectivity?
-                        (let ((tri-con (make-array 12 :element-type 'fixnum)))
-                          (loop for contour fixnum below n-contours do
-                            (unless (eql contour %not-tunnel)
-                              ;; Tunnels
-                              (let ((contour-size (contour-size contour)))
-                                ;; (format t "ecoord ~{~A ~}~%" (coerce e-coord 'list))
-                                (loop for r below contour-size
-                                      for ci = (contour-edge contour r)
-                                      for u-edge = (e-vert ci 0)
-                                      for v-edge = (e-vert ci 1)
-                                      for w-edge = (e-vert ci 2)
-                                      ;;do (format t "r ~A ci ~A ue ~A ve ~A we ~A~%" r ci u-edge v-edge w-edge)
-                                      ;; This is like looking for the shortest thing.
-                                      do (loop with index = 255
-                                               with dist = 1000d0 ; TODO: What does this mean? Just a big number?
-                                               for s below 6
-                                               for 3*s = (* 3 s)
-                                               for val = (sqnorm
-                                                          (- u-edge (aref hvt (+ 3*s 0)))
-                                                          (- v-edge (aref hvt (+ 3*s 1)))
-                                                          (- w-edge (aref hvt (+ 3*s 2))))
-                                               ;; do (format t "s ~A val ~A" s val)
-                                               when (< val dist)
-                                                 do (setf index s dist val)
-                                                    ;; (format t " -> index ~A dist ~A~%" index dist)
-                                                    ;; else do (format t "~%")
-                                               finally (setf (aref tri-con ci) index)))
-                                #+(or)
-                                (format t "tcon ~{~A~^ ~}~%" (coerce tri-con 'list))
-                                (flet ((distance-ring-ints-modulo (d1 d2) ; name??
-                                         (declare ((integer 0 (6)) d1 d2))
-                                         (let ((r (abs (- d1 d2)))) ; [0..5]
-                                           (if (> r 2) (- 6 r) r))) ; [0..3]
-                                       (midpoint-ring-int-modulo (d1 d2) ; [0..5]
-                                         (declare ((integer 0 (6)) d1 d2))
-                                         (let ((dmin (min d1 d2))
-                                               (dmax (max d1 d2)))
-                                           (if (eql dmin (mod (+ 2 dmax) 6))
-                                               (mod (1+ dmax) 6)
-                                               (* 1/2 (+ dmin dmax))))))
-                                  (loop for r below contour-size
-                                        for tid1 = (contour-edge contour r)
-                                        for tid2 = (contour-edge contour (mod (1+ r) contour-size))
-                                        for cid1 of-type (integer 0 (6)) = (aref tri-con tid1)
-                                        for cid2 of-type (integer 0 (6)) = (aref tri-con tid2)
-                                        for idist = (distance-ring-ints-modulo cid1 cid2)
-                                        do (case idist
-                                             (0 (add-triangle (aref current-vert-indices tid1)
-                                                              (aref current-vert-indices tid2)
-                                                              (aref tri-indices cid1))
-                                              #+(or)
-                                              (format t "tri ~A ~A ~A ring ints 0~%"
-                                                      (aref current-vert-indices tid1)
-                                                      (aref current-vert-indices tid2)
-                                                      (aref tri-indices cid1)))
-                                             (1 (let* ((3*cid1 (* 3 cid1))
-                                                       (3*cid2 (* 3 cid2))
-                                                       (l1 (sqnorm (- (e-vert tid1 0) (aref hvt (+ 3*cid2 0)))
-                                                                   (- (e-vert tid1 1) (aref hvt (+ 3*cid2 1)))
-                                                                   (- (e-vert tid1 2) (aref hvt (+ 3*cid2 2)))))
-                                                       (l2 (sqnorm (- (e-vert tid2 0) (aref hvt (+ 3*cid1 0)))
-                                                                   (- (e-vert tid2 1) (aref hvt (+ 3*cid1 1)))
-                                                                   (- (e-vert tid2 2) (aref hvt (+ 3*cid1 2))))))
-                                                  ;; Triangulate along shortest diagonal
-                                                  (cond ((< l1 l2)
-                                                         (add-triangle (aref current-vert-indices tid1)
-                                                                       (aref current-vert-indices tid2)
-                                                                       (aref tri-indices cid2))
-                                                         (add-triangle (aref current-vert-indices tid1)
-                                                                       (aref tri-indices cid2)
-                                                                       (aref tri-indices cid1))
-                                                         #+(or)
-                                                         (format t "tri ~A ~A ~A | ~A ~A ~A ring ints 1~%"
-                                                                 (aref current-vert-indices tid1)
-                                                                 (aref current-vert-indices tid2)
-                                                                 (aref tri-indices cid2)
-                                                                 (aref current-vert-indices tid1)
-                                                                 (aref tri-indices cid2)
-                                                                 (aref tri-indices cid1)))
-                                                        (t
-                                                         (add-triangle (aref current-vert-indices tid1)
-                                                                       (aref current-vert-indices tid2)
-                                                                       (aref tri-indices cid1))
-                                                         (add-triangle (aref current-vert-indices tid2)
-                                                                       (aref tri-indices cid2)
-                                                                       (aref tri-indices cid1))
-                                                         #+(or)
-                                                         (format t "tri ~A ~A ~A | ~A ~A ~A ring ints 1~%"
-                                                                 (aref current-vert-indices tid1)
-                                                                 (aref current-vert-indices tid2)
-                                                                 (aref tri-indices cid1)
-                                                                 (aref current-vert-indices tid2)
-                                                                 (aref tri-indices cid2)
-                                                                 (aref tri-indices cid1))))))
-                                             (2 (let ((cidm (midpoint-ring-int-modulo cid1 cid2)))
-                                                  (add-triangle (aref current-vert-indices tid1)
-                                                                (aref current-vert-indices tid2)
-                                                                (aref tri-indices cidm))
-                                                  (add-triangle (aref current-vert-indices tid1)
-                                                                (aref tri-indices cidm)
-                                                                (aref tri-indices cid1))
-                                                  (add-triangle (aref current-vert-indices tid2)
-                                                                (aref tri-indices cid2)
-                                                                (aref tri-indices cidm))
-                                                  #+(or)
-                                                  (format t "tri ~A ~A ~A | ~A ~A ~A | ~A ~A ~A ring ints 2~%"
-                                                          (aref current-vert-indices tid1)
-                                                          (aref current-vert-indices tid2)
-                                                          (aref tri-indices cidm)
-                                                          (aref current-vert-indices tid1)
-                                                          (aref tri-indices cidm)
-                                                          (aref tri-indices cid1)
-                                                          (aref current-vert-indices tid2)
-                                                          (aref tri-indices cid2)
-                                                          (aref tri-indices cidm))))))))))
-                          (when (eql 1 n-contours)
-                            (cond ((let ((s (<= (asymptotic-decider (aref cube-scalars 0)
-                                                                    (aref cube-scalars 1)
-                                                                    (aref cube-scalars 2)
-                                                                    (aref cube-scalars 3))
-                                                isovalue)))
-                                     (if (< (aref wi 1) (aref wi 0)) (not s) s))
-                                   (add-triangle (aref tri-indices 0)
-                                                 (aref tri-indices 2)
-                                                 (aref tri-indices 1))
-                                   (add-triangle (aref tri-indices 2)
-                                                 (aref tri-indices 4)
-                                                 (aref tri-indices 3))
-                                   (add-triangle (aref tri-indices 0)
-                                                 (aref tri-indices 5)
-                                                 (aref tri-indices 4))
-                                   (add-triangle (aref tri-indices 0)
-                                                 (aref tri-indices 4)
-                                                 (aref tri-indices 2))
-                                   #+(or)
-                                   (format t "tri ~A ~A ~A | ~A ~A ~A | ~A ~A ~A | ~A ~A ~A of_~%"
-                                           (aref tri-indices 0)
-                                           (aref tri-indices 2)
-                                           (aref tri-indices 1)
-                                           (aref tri-indices 2)
-                                           (aref tri-indices 4)
-                                           (aref tri-indices 3)
-                                           (aref tri-indices 0)
-                                           (aref tri-indices 5)
-                                           (aref tri-indices 4)
-                                           (aref tri-indices 0)
-                                           (aref tri-indices 4)
-                                           (aref tri-indices 2)))
-                                  (t
-                                   (add-triangle (aref tri-indices 0)
-                                                 (aref tri-indices 1)
-                                                 (aref tri-indices 2))
-                                   (add-triangle (aref tri-indices 2)
-                                                 (aref tri-indices 3)
-                                                 (aref tri-indices 4))
-                                   (add-triangle (aref tri-indices 0)
-                                                 (aref tri-indices 4)
-                                                 (aref tri-indices 5))
-                                   (add-triangle (aref tri-indices 0)
-                                                 (aref tri-indices 2)
-                                                 (aref tri-indices 4))
-                                   #+(or)
-                                   (format t "tri ~A ~A ~A | ~A ~A ~A | ~A ~A ~A | ~A ~A ~A of_~%"
-                                           (aref tri-indices 0)
-                                           (aref tri-indices 1)
-                                           (aref tri-indices 2)
-                                           (aref tri-indices 2)
-                                           (aref tri-indices 3)
-                                           (aref tri-indices 4)
-                                           (aref tri-indices 0)
-                                           (aref tri-indices 4)
-                                           (aref tri-indices 5)
-                                           (aref tri-indices 0)
-                                           (aref tri-indices 2)
-                                           (aref tri-indices 4))))))))))
+                                                         (+ (c ,ps 2 ,ci) (* u (- (c ,ps 3 ,ci) (c ,ps 2 ,ci)))))))
+                                              (* w
+                                                 (+ (* (- 1 v)
+                                                       (+ (c ,ps 4 ,ci) (* u (- (c ,ps 5 ,ci) (c ,ps 4 ,ci)))))
+                                                    (* v
+                                                       (+ (c ,ps 6 ,ci) (* u (- (c ,ps 7 ,ci) (c ,ps 6 ,ci))))))))))
+                                 (let ((j (length points)))
+                                   (declare ((array double-float (*)) points normals))
+                                   (with-known-inefficiencies
+                                     (setf points (extend-vector points 3)
+                                           (evi i) (floor j 3)
+                                           (aref points (+ j 0)) (compute corners 0)
+                                           (aref points (+ j 1)) (compute corners 1)
+                                           (aref points (+ j 2)) (compute corners 2))
+                                     (unless (null gradient)
+                                       (setf normals (extend-vector normals 3)
+                                             (aref normals (+ j 0)) (compute cube-gradients 0)
+                                             (aref normals (+ j 1)) (compute cube-gradients 1)
+                                             (aref normals (+ j 2)) (compute cube-gradients 2))
+                                       (nvnormalize* normals :start j))))))
+                      ;; TODO: tri-con is more like a ub8 or something.
+                      ;; Also, what is the meaning of the name...? Connectivity?
+                      (let ((tri-con (make-array 12 :element-type 'fixnum)))
+                        (loop for contour fixnum below n-contours do
+                          (unless (eql contour %not-tunnel)
+                            ;; Tunnels
+                            (let ((contour-size (contour-size contour)))
+                              ;; (format t "ecoord ~{~A ~}~%" (coerce e-coord 'list))
+                              (loop for r below contour-size
+                                    for ci = (cei contour r)
+                                    for u-edge = (e-vert ci 0)
+                                    for v-edge = (e-vert ci 1)
+                                    for w-edge = (e-vert ci 2)
+                                    ;;do (format t "r ~A ci ~A ue ~A ve ~A we ~A~%" r ci u-edge v-edge w-edge)
+                                    ;; This is like looking for the shortest thing.
+                                    do (loop with index = 255
+                                             with dist = 1000d0 ; TODO: What does this mean? Just a big number?
+                                             for s below 6
+                                             for 3*s = (* 3 s)
+                                             for val = (sqnorm
+                                                        (- u-edge (aref hvt (+ 3*s 0)))
+                                                        (- v-edge (aref hvt (+ 3*s 1)))
+                                                        (- w-edge (aref hvt (+ 3*s 2))))
+                                             ;; do (format t "s ~A val ~A" s val)
+                                             when (< val dist)
+                                               do (setf index s dist val)
+                                                  ;; (format t " -> index ~A dist ~A~%" index dist)
+                                                  ;; else do (format t "~%")
+                                             finally (setf (aref tri-con ci) index)))
+                              #+(or)
+                              (format t "tcon ~{~A~^ ~}~%" (coerce tri-con 'list))
+                              (loop for r below contour-size
+                                    for tid1 = (cei contour r)
+                                    for tid2 = (cei contour (mod (1+ r) contour-size))
+                                    for cid1 of-type (integer 0 (6)) = (aref tri-con tid1)
+                                    for cid2 of-type (integer 0 (6)) = (aref tri-con tid2)
+                                    for idist = (distance-ring-ints-modulo cid1 cid2)
+                                    do (case idist
+                                         (0 (add-triangle (gvi tid1) (gvi tid2) (evi cid1)))
+                                         (1 (let* ((3*cid1 (* 3 cid1))
+                                                   (3*cid2 (* 3 cid2))
+                                                   (l1 (sqnorm (- (e-vert tid1 0) (aref hvt (+ 3*cid2 0)))
+                                                               (- (e-vert tid1 1) (aref hvt (+ 3*cid2 1)))
+                                                               (- (e-vert tid1 2) (aref hvt (+ 3*cid2 2)))))
+                                                   (l2 (sqnorm (- (e-vert tid2 0) (aref hvt (+ 3*cid1 0)))
+                                                               (- (e-vert tid2 1) (aref hvt (+ 3*cid1 1)))
+                                                               (- (e-vert tid2 2) (aref hvt (+ 3*cid1 2))))))
+                                              ;; Triangulate along shortest diagonal
+                                              (cond ((< l1 l2)
+                                                     (add-triangle (gvi tid1) (gvi tid2) (evi cid2))
+                                                     (add-triangle (gvi tid1) (evi cid2) (evi cid1)))
+                                                    (t
+                                                     (add-triangle (gvi tid1) (gvi tid2) (evi cid1))
+                                                     (add-triangle (gvi tid2) (evi cid2) (evi cid1))))))
+                                         (2 (let ((cidm (midpoint-ring-int-modulo cid1 cid2)))
+                                              (add-triangle (gvi tid1) (gvi tid2) (evi cidm))
+                                              (add-triangle (gvi tid1) (evi cidm) (evi cid1))
+                                              (add-triangle (gvi tid2) (evi cid2) (evi cidm)))))))))
+                        (when (eql 1 n-contours)
+                          (cond ((let ((s (<= (asymptotic-decider (aref cube-scalars 0)
+                                                                  (aref cube-scalars 1)
+                                                                  (aref cube-scalars 2)
+                                                                  (aref cube-scalars 3))
+                                              isovalue)))
+                                   (if (< (aref wi 1) (aref wi 0)) (not s) s))
+                                 (add-triangle (evi 0) (evi 2) (evi 1))
+                                 (add-triangle (evi 2) (evi 4) (evi 3))
+                                 (add-triangle (evi 0) (evi 5) (evi 4))
+                                 (add-triangle (evi 0) (evi 4) (evi 2)))
+                                (t
+                                 (add-triangle (evi 0) (evi 1) (evi 2))
+                                 (add-triangle (evi 2) (evi 3) (evi 4))
+                                 (add-triangle (evi 0) (evi 4) (evi 5))
+                                 (add-triangle (evi 0) (evi 2) (evi 4)))))))))
                  (t
-                  (flet ((n-qsols-face (f q-sol)
-                           (labels ((logande2 (integer1 integer2)
-                                      (eql (logand integer1 integer2) integer2))
-                                    (logande2-int (integer1 integer2)
-                                      (if (logande2 integer1 integer2) 1 0)))
-                             (declare (inline logande2 logande2-int))
-                             (ecase f
-                               (0 (+ (logande2-int q-sol #x05) (logande2-int q-sol #x0A)))
-                               (1 (+ (logande2-int q-sol #x11) (logande2-int q-sol #x22)))
-                               (2 (+ (logande2-int q-sol #x18) (logande2-int q-sol #x24)))))))
-                    (let* ((n-u (n-qsols-face 0 q-sol))
-                           (n-v (n-qsols-face 1 q-sol))
-                           (n-w (n-qsols-face 2 q-sol))
-                           (n-t (+ n-u n-v n-w)))
-                      (cond
-                        ((or (eql n-t n-u) (eql n-t n-v) (eql n-t n-w))
-                         (flet ((add-triangle* (contour i0 i1 i2)
-                                  (add-triangle (aref current-vert-indices (contour-edge contour i0))
-                                                (aref current-vert-indices (contour-edge contour i1))
-                                                (aref current-vert-indices (contour-edge contour i2)))))
-                           (declare (inline add-triangle*))
-                           (loop for contour fixnum below n-contours do
-                             (case (contour-size contour)
-                               (3
-                                (add-triangle* contour 0 1 2)
-                                #+(or)
-                                (format t "tri ~A ~A ~A no tunnel 3~%"
-                                        (aref current-vert-indices (contour-edge contour 0))
-                                        (aref current-vert-indices (contour-edge contour 1))
-                                        (aref current-vert-indices (contour-edge contour 2))))
-                               (4
-                                (add-triangle* contour 0 1 2)
-                                (add-triangle* contour 0 2 3)
-                                #+(or)
-                                (format t "tri ~A ~A ~A | ~A ~A ~A no tunnel 4~%"
-                                        (aref current-vert-indices (contour-edge contour 0))
-                                        (aref current-vert-indices (contour-edge contour 1))
-                                        (aref current-vert-indices (contour-edge contour 2))
-                                        (aref current-vert-indices (contour-edge contour 0))
-                                        (aref current-vert-indices (contour-edge contour 2))
-                                        (aref current-vert-indices (contour-edge contour 3))))
-                               (5
-                                (add-triangle* contour 0 1 2)
-                                (add-triangle* contour 0 2 3)
-                                (add-triangle* contour 0 3 4)
-                                #+(or)
-                                (format t "tri ~A ~A ~A | ~A ~A ~A | ~A ~A ~A no tunnel 5~%"
-                                        (aref current-vert-indices (contour-edge contour 0))
-                                        (aref current-vert-indices (contour-edge contour 1))
-                                        (aref current-vert-indices (contour-edge contour 2))
-                                        (aref current-vert-indices (contour-edge contour 0))
-                                        (aref current-vert-indices (contour-edge contour 2))
-                                        (aref current-vert-indices (contour-edge contour 3))
-                                        (aref current-vert-indices (contour-edge contour 0))
-                                        (aref current-vert-indices (contour-edge contour 3))
-                                        (aref current-vert-indices (contour-edge contour 4))))
-                               (6
-                                (add-triangle* contour 0 1 3)
-                                (add-triangle* contour 1 2 3)
-                                (add-triangle* contour 0 3 4)
-                                (add-triangle* contour 0 4 5)
-                                #+(or)
-                                (format t "tri ~A ~A ~A | ~A ~A ~A | ~A ~A ~A | ~A ~A ~A no tunnel 6~%"
-                                        (aref current-vert-indices (contour-edge contour 0))
-                                        (aref current-vert-indices (contour-edge contour 1))
-                                        (aref current-vert-indices (contour-edge contour 3))
-                                        (aref current-vert-indices (contour-edge contour 1))
-                                        (aref current-vert-indices (contour-edge contour 2))
-                                        (aref current-vert-indices (contour-edge contour 3))
-                                        (aref current-vert-indices (contour-edge contour 0))
-                                        (aref current-vert-indices (contour-edge contour 3))
-                                        (aref current-vert-indices (contour-edge contour 4))
-                                        (aref current-vert-indices (contour-edge contour 0))
-                                        (aref current-vert-indices (contour-edge contour 4))
-                                        (aref current-vert-indices (contour-edge contour 5))))))))
-                        (t
-                         (macrolet ((fs (i j)
-                                      `(aref fs ,(+ j (* 2 i)))))
-                           (let* ((fs (make-array 6 :element-type 'fixnum :initial-contents
-                                                  (list (logand (ash q-sol -0) 1)
-                                                        (logand (ash q-sol -1) 1)
-                                                        (logand (ash q-sol -2) 1)
-                                                        (logand (ash q-sol -3) 1)
-                                                        (logand (ash q-sol -4) 1)
-                                                        (logand (ash q-sol -5) 1))))
-                                  (fc1 (+ (* (fs 0 0) (fs 1 0)) (* (fs 0 1) (fs 1 1))))
-                                  (fc2 (+ (* (fs 0 0) (fs 2 0)) (* (fs 0 1) (fs 2 1))))
-                                  (fc3 (+ (* (fs 1 0) (fs 2 1)) (* (fs 1 1) (fs 2 0))))
-                                  (u 0d0)
-                                  (v 0d0)
-                                  (w 0d0))
-                             (case (+ fc1 fc2 fc3)
-                               (2 (cond
-                                    ((zerop fc1)
-                                     (setf u (+ (* (fs 0 0) (aref ui 0)) (* (fs 0 1) (aref ui 1)))
-                                           v (+ (* (fs 1 0) (aref vi 0)) (* (fs 1 1) (aref vi 1)))
-                                           w (+ (* (fs 1 0) (aref wi 1)) (* (fs 1 1) (aref wi 0)))))
-                                    ((zerop fc2)
-                                     (setf u (+ (* (fs 0 0) (aref ui 0)) (* (fs 0 1) (aref ui 1)))
-                                           v (+ (* (fs 0 0) (aref vi 0)) (* (fs 0 1) (aref vi 1)))
-                                           w (+ (* (fs 0 0) (aref wi 1)) (* (fs 0 1) (aref wi 0)))))
-                                    ((zerop fc3)
-                                     (setf u (+ (* (fs 1 0) (aref ui 0)) (* (fs 1 1) (aref ui 1)))
-                                           v (+ (* (fs 1 0) (aref vi 0)) (* (fs 1 1) (aref vi 1)))
-                                           w (+ (* (fs 1 0) (aref wi 0)) (* (fs 1 1) (aref wi 1)))))))
-                               (3 (setf u (/ (+ (* (fs 0 0) (aref ui 0)) (* (fs 0 1) (aref ui 1)))
-                                             (+ (fs 0 0) (fs 0 1)))
-                                        v (/ (+ (* (fs 1 0) (aref vi 0)) (* (fs 1 1) (aref vi 1)))
-                                             (+ (fs 1 0) (fs 1 1)))
-                                        w (/ (+ (* (fs 2 0) (aref wi 0)) (* (fs 2 1) (aref wi 1)))
-                                             (+ (fs 2 0) (fs 2 1)))))
-                               (4 (cond
-                                    ((eql 1 (+ (fs 0 0) (fs 0 1)))
-                                     (setf u (+ (* (fs 0 0) (aref ui 0)) (* (fs 0 1) (aref ui 1)))
-                                           v (+ (* (fs 0 0) (aref vi 0)) (* (fs 0 1) (aref vi 1)))
-                                           w (+ (* (fs 0 0) (aref wi 0)) (* (fs 0 1) (aref wi 1)))))
-                                    ((eql 1 (+ (fs 1 0) (fs 1 1)))
-                                     (setf u (+ (* (fs 1 0) (aref ui 0)) (* (fs 1 1) (aref ui 1)))
-                                           v (+ (* (fs 1 0) (aref vi 0)) (* (fs 1 1) (aref vi 1)))
-                                           w (+ (* (fs 1 1) (aref wi 0)) (* (fs 1 0) (aref wi 1)))))
-                                    ((eql 1 (+ (fs 2 0) (fs 2 1)))
-                                     (setf u (+ (* (fs 2 0) (aref ui 0)) (* (fs 2 1) (aref ui 1)))
-                                           v (+ (* (fs 2 1) (aref vi 0)) (* (fs 2 0) (aref vi 1)))
-                                           w (+ (* (fs 2 0) (aref wi 0)) (* (fs 2 1) (aref wi 1))))))))
-                             (loop with point-p = nil
-                                   with last-point-index = (floor (length points) 3)
-                                   for contour fixnum below n-contours
-                                   for contour-size = (contour-size contour)
-                                   if (eql 3 contour-size)
-                                     do (add-triangle (aref current-vert-indices (contour-edge contour 0))
-                                                      (aref current-vert-indices (contour-edge contour 1))
-                                                      (aref current-vert-indices (contour-edge contour 2)))
-                                   #+(or)
-                                     (format t "tri ~A ~A ~A pt_used false~%"
-                                             (aref current-vert-indices (contour-edge contour 0))
-                                             (aref current-vert-indices (contour-edge contour 1))
-                                             (aref current-vert-indices (contour-edge contour 2)))
-                                   else
-                                     do (setf point-p t)
-                                        ;; Maybe not tri; original was 't'
-                                        (loop for tri below contour-size do
-                                          (add-triangle (aref current-vert-indices
-                                                              (contour-edge contour tri))
-                                                        (aref current-vert-indices
-                                                              (contour-edge contour
-                                                                            (mod (1+ tri) contour-size)))
-                                                        last-point-index)
-                                              #+(or)
-                                                (format t "tri ~A(~A) ~A(~A) ~A pt_used true t ~A contour #x~16,'0X~%"
-                                                        (aref current-vert-indices (contour-edge contour tri))
-                                                        (contour-edge contour tri)
-                                                        (aref current-vert-indices (contour-edge contour (mod (1+ tri) contour-size)))
-                                                        (contour-edge contour (mod (1+ tri) contour-size))
-                                                        last-point-index
-                                                        tri
-                                                        %contour-data))
-                                   finally
-                                      ;; This macro is the same as above.
-                                      ;; Factor out somehow.
-                                      (macrolet ((c (points point-index coord-index)
-                                                   `(aref ,points ,(+ coord-index (* 3 point-index))))
-                                                 ;; This looks similar to a trilinear interpolation.
-                                                 (compute (ps ci)
-                                                   `(+ (* (- 1 w)
-                                                          (+ (* (- 1 v)
-                                                                (+ (c ,ps 0 ,ci) (* u (- (c ,ps 1 ,ci) (c ,ps 0 ,ci)))))
-                                                             (* v
-                                                                (+ (c ,ps 2 ,ci) (* u (- (c ,ps 3 ,ci) (c ,ps 2 ,ci)))))))
-                                                     (* w
+                  (let* ((n-u (n-qsols-face 0 q-sol))
+                         (n-v (n-qsols-face 1 q-sol))
+                         (n-w (n-qsols-face 2 q-sol))
+                         (n-t (+ n-u n-v n-w)))
+                    (cond
+                      ((or (eql n-t n-u) (eql n-t n-v) (eql n-t n-w))
+                       (loop for c below n-contours do
+                         (case (contour-size c)
+                           (3
+                            (add-triangle (cegvi c 0) (cegvi c 1) (cegvi c 2)))
+                           (4
+                            (add-triangle (cegvi c 0) (cegvi c 1) (cegvi c 2))
+                            (add-triangle (cegvi c 0) (cegvi c 2) (cegvi c 3)))
+                           (5
+                            (add-triangle (cegvi c 0) (cegvi c 1) (cegvi c 2))
+                            (add-triangle (cegvi c 0) (cegvi c 2) (cegvi c 3))
+                            (add-triangle (cegvi c 0) (cegvi c 3) (cegvi c 4)))
+                           (6
+                            (add-triangle (cegvi c 0) (cegvi c 1) (cegvi c 3))
+                            (add-triangle (cegvi c 1) (cegvi c 2) (cegvi c 3))
+                            (add-triangle (cegvi c 0) (cegvi c 3) (cegvi c 4))
+                            (add-triangle (cegvi c 0) (cegvi c 4) (cegvi c 5))))))
+                      (t
+                       (macrolet ((fs (i j)
+                                    `(aref fs ,(+ j (* 2 i)))))
+                         (let* ((fs (make-array 6 :element-type 'fixnum :initial-contents
+                                                (list (logand (ash q-sol -0) 1)
+                                                      (logand (ash q-sol -1) 1)
+                                                      (logand (ash q-sol -2) 1)
+                                                      (logand (ash q-sol -3) 1)
+                                                      (logand (ash q-sol -4) 1)
+                                                      (logand (ash q-sol -5) 1))))
+                                (fc1 (+ (* (fs 0 0) (fs 1 0)) (* (fs 0 1) (fs 1 1))))
+                                (fc2 (+ (* (fs 0 0) (fs 2 0)) (* (fs 0 1) (fs 2 1))))
+                                (fc3 (+ (* (fs 1 0) (fs 2 1)) (* (fs 1 1) (fs 2 0))))
+                                (u 0d0)
+                                (v 0d0)
+                                (w 0d0))
+                           (case (+ fc1 fc2 fc3)
+                             (2 (cond
+                                  ((zerop fc1)
+                                   (setf u (+ (* (fs 0 0) (aref ui 0)) (* (fs 0 1) (aref ui 1)))
+                                         v (+ (* (fs 1 0) (aref vi 0)) (* (fs 1 1) (aref vi 1)))
+                                         w (+ (* (fs 1 0) (aref wi 1)) (* (fs 1 1) (aref wi 0)))))
+                                  ((zerop fc2)
+                                   (setf u (+ (* (fs 0 0) (aref ui 0)) (* (fs 0 1) (aref ui 1)))
+                                         v (+ (* (fs 0 0) (aref vi 0)) (* (fs 0 1) (aref vi 1)))
+                                         w (+ (* (fs 0 0) (aref wi 1)) (* (fs 0 1) (aref wi 0)))))
+                                  ((zerop fc3)
+                                   (setf u (+ (* (fs 1 0) (aref ui 0)) (* (fs 1 1) (aref ui 1)))
+                                         v (+ (* (fs 1 0) (aref vi 0)) (* (fs 1 1) (aref vi 1)))
+                                         w (+ (* (fs 1 0) (aref wi 0)) (* (fs 1 1) (aref wi 1)))))))
+                             (3 (setf u (/ (+ (* (fs 0 0) (aref ui 0)) (* (fs 0 1) (aref ui 1)))
+                                           (+ (fs 0 0) (fs 0 1)))
+                                      v (/ (+ (* (fs 1 0) (aref vi 0)) (* (fs 1 1) (aref vi 1)))
+                                           (+ (fs 1 0) (fs 1 1)))
+                                      w (/ (+ (* (fs 2 0) (aref wi 0)) (* (fs 2 1) (aref wi 1)))
+                                           (+ (fs 2 0) (fs 2 1)))))
+                             (4 (cond
+                                  ((eql 1 (+ (fs 0 0) (fs 0 1)))
+                                   (setf u (+ (* (fs 0 0) (aref ui 0)) (* (fs 0 1) (aref ui 1)))
+                                         v (+ (* (fs 0 0) (aref vi 0)) (* (fs 0 1) (aref vi 1)))
+                                         w (+ (* (fs 0 0) (aref wi 0)) (* (fs 0 1) (aref wi 1)))))
+                                  ((eql 1 (+ (fs 1 0) (fs 1 1)))
+                                   (setf u (+ (* (fs 1 0) (aref ui 0)) (* (fs 1 1) (aref ui 1)))
+                                         v (+ (* (fs 1 0) (aref vi 0)) (* (fs 1 1) (aref vi 1)))
+                                         w (+ (* (fs 1 1) (aref wi 0)) (* (fs 1 0) (aref wi 1)))))
+                                  ((eql 1 (+ (fs 2 0) (fs 2 1)))
+                                   (setf u (+ (* (fs 2 0) (aref ui 0)) (* (fs 2 1) (aref ui 1)))
+                                         v (+ (* (fs 2 1) (aref vi 0)) (* (fs 2 0) (aref vi 1)))
+                                         w (+ (* (fs 2 0) (aref wi 0)) (* (fs 2 1) (aref wi 1))))))))
+                           (loop with point-p = nil
+                                 with last-point-index = (floor (length points) 3)
+                                 for contour fixnum below n-contours
+                                 for contour-size = (contour-size contour)
+                                 if (eql 3 contour-size)
+                                   do (add-triangle (cegvi contour 0) (cegvi contour 1) (cegvi contour 2))
+                                 else
+                                   do (setf point-p t)
+                                      ;; Maybe not tri; original was 't'
+                                      (loop for tri below contour-size do
+                                        (add-triangle (cegvi contour tri)
+                                                      (cegvi contour (mod (1+ tri) contour-size))
+                                                      last-point-index))
+                                 finally
+                                    ;; This macro is the same as above.
+                                    ;; Factor out somehow.
+                                    (macrolet ((c (points point-index coord-index)
+                                                 `(aref ,points ,(+ coord-index (* 3 point-index))))
+                                               ;; This looks similar to a trilinear interpolation.
+                                               (compute (ps ci)
+                                                 `(+ (* (- 1 w)
                                                         (+ (* (- 1 v)
-                                                              (+ (c ,ps 4 ,ci) (* u (- (c ,ps 5 ,ci) (c ,ps 4 ,ci)))))
+                                                              (+ (c ,ps 0 ,ci) (* u (- (c ,ps 1 ,ci) (c ,ps 0 ,ci)))))
                                                            (* v
-                                                              (+ (c ,ps 6 ,ci) (* u (- (c ,ps 7 ,ci) (c ,ps 6 ,ci))))))))))
-                                        (let ((j (length points)))
-                                          (declare ((array double-float (*)) points normals))
-                                          (with-known-inefficiencies
-                                            (setf points (extend-vector points 3)
-                                                  (aref points (+ j 0)) (compute corners 0)
-                                                  (aref points (+ j 1)) (compute corners 1)
-                                                  (aref points (+ j 2)) (compute corners 2))
-                                            (unless (null gradient)
-                                              (setf normals (extend-vector normals 3)
-                                                    (aref normals (+ j 0)) (compute cube-gradients 0)
-                                                    (aref normals (+ j 1)) (compute cube-gradients 1)
-                                                    (aref normals (+ j 2)) (compute cube-gradients 2))
-                                              (nvnormalize* normals :start j))))))))))))))))))))
+                                                              (+ (c ,ps 2 ,ci) (* u (- (c ,ps 3 ,ci) (c ,ps 2 ,ci)))))))
+                                                   (* w
+                                                      (+ (* (- 1 v)
+                                                            (+ (c ,ps 4 ,ci) (* u (- (c ,ps 5 ,ci) (c ,ps 4 ,ci)))))
+                                                         (* v
+                                                            (+ (c ,ps 6 ,ci) (* u (- (c ,ps 7 ,ci) (c ,ps 6 ,ci))))))))))
+                                      (let ((j (length points)))
+                                        (declare ((array double-float (*)) points normals))
+                                        (with-known-inefficiencies
+                                          (setf points (extend-vector points 3)
+                                                (aref points (+ j 0)) (compute corners 0)
+                                                (aref points (+ j 1)) (compute corners 1)
+                                                (aref points (+ j 2)) (compute corners 2))
+                                          (unless (null gradient)
+                                            (setf normals (extend-vector normals 3)
+                                                  (aref normals (+ j 0)) (compute cube-gradients 0)
+                                                  (aref normals (+ j 1)) (compute cube-gradients 1)
+                                                  (aref normals (+ j 2)) (compute cube-gradients 2))
+                                            (nvnormalize* normals :start j)))))))))))))))))))
     (values (copy-seq points) (copy-seq triangles))))
 
 ;;; mcGL has the .iso and .csg files, the former for isosurface values,
