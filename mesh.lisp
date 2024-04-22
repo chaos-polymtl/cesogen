@@ -34,6 +34,7 @@ See @CESOGEN-MESH.")
   (point-data generic-function)
   (cell-data generic-function)
   (bounds generic-function)
+  (volume generic-function)
   (point-distances generic-function)
   (cell-distances generic-function))
 
@@ -51,6 +52,9 @@ See @CESOGEN-MESH.")
 
 (defgeneric bounds (mesh)
   (:documentation "Return the bounds of MESH."))
+
+(defgeneric volume (mesh)
+  (:documentation "Return the volume of MESH."))
 
 (defgeneric point-distances (mesh object)
   (:documentation "Return the distances from the points of MESH to reference OBJECT.
@@ -334,6 +338,38 @@ If CELLS is NIL, indexate the unindexed triangle mesh stored in POINTS."
         (alexandria:maxf (aref bounds 4) y1 y2 y3)
         (alexandria:maxf (aref bounds 5) z1 z2 z3)))
     bounds))
+
+;;; Algorithm described in “Efficient feature extraction for 2D/3D
+;;; objects in mesh representation” by Cha Zhang and Tsuhan Chen (2001) [1,2].
+;;;
+;;; [1]: https://doi.org/10.1109/ICIP.2001.958278
+;;; [2]: http://chenlab.ece.cornell.edu/Publication/Cha/icip01_Cha.pdf (preprint, presumably)
+(defmethod volume ((mesh triangle-mesh))
+  "Compute the volume of MESH."
+  (declare (optimize speed))
+  (loop with points of-type (simple-array double-float (*)) = (points mesh)
+        with cells of-type (simple-array array-index (*)) = (cells mesh)
+        for ci below (length cells) by 3
+        for p1 = (* 3 (aref cells (+ 0 ci)))
+        for p2 = (* 3 (aref cells (+ 1 ci)))
+        for p3 = (* 3 (aref cells (+ 2 ci)))
+        for x1 = (aref points (+ 0 p1))
+        for y1 = (aref points (+ 1 p1))
+        for z1 = (aref points (+ 2 p1))
+        for x2 = (aref points (+ 0 p2))
+        for y2 = (aref points (+ 1 p2))
+        for z2 = (aref points (+ 2 p2))
+        for x3 = (aref points (+ 0 p3))
+        for y3 = (aref points (+ 1 p3))
+        for z3 = (aref points (+ 2 p3))
+        sum (+ (- (* x3 y2 z1))
+               (+ (* x2 y3 z1))
+               (+ (* x3 y1 z2))
+               (- (* x1 y3 z2))
+               (- (* x2 y1 z3))
+               (+ (* x1 y2 z3)))
+          into result double-float
+        finally (return (/ result 6d0))))
 
 ;;; POINT-DISTANCES could also be specialized to a TRIANGLE-MESH object,
 ;;; which would be converted with CESOGEN/PROXIMITY:DISTANCE-FUNCTION,
