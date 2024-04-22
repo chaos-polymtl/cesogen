@@ -9,7 +9,6 @@
   (:use #:common-lisp #:cesogen)
   (:shadowing-import-from #:cesogen #:identity #:union #:intersection)
   (:import-from #:clingon)
-  (:import-from #:alexandria #:array-length)
   (:import-from #:mgl-pax #:defsection #:section))
 (in-package #:cesogen/cli)
 

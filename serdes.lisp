@@ -1,6 +1,6 @@
 ;;;; serdes.lisp — Serializing and deserializing meshes
 ;;;;
-;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2023 Paul A. Patience <paul@apatience.com>
+;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2024 Paul A. Patience <paul@apatience.com>
 ;;;; SPDX-License-Identifier: MIT
 
 ;;;* Package definition
@@ -11,7 +11,7 @@ See @CESOGEN-SERDES.")
   (:use #:common-lisp)
   (:local-nicknames (#:mesh #:cesogen/mesh)
                     (#:a #:alexandria))
-  (:import-from #:alexandria #:array-index #:array-length)
+  (:import-from #:alexandria #:array-length)
   (:import-from #:nibbles)
   (:import-from #:mgl-pax #:defsection))
 (in-package #:cesogen/serdes)
@@ -31,6 +31,9 @@ See @CESOGEN-SERDES.")
 ;;; Inconsistent line separators are rejected.
 
 ;;;** Helpers
+
+(deftype array-index ()
+  '(unsigned-byte 32))
 
 (defun eol-name (char)
   "Return a suitable name for the end-of-line CHAR as a string."
@@ -233,7 +236,7 @@ This function is inlinable."
      (cond ((< max (ash 1 8)) '(unsigned-byte 8))
            ((< max (ash 1 16)) '(unsigned-byte 16))
            ((< max (ash 1 32)) '(unsigned-byte 32))
-           (t 'array-index))
+           (t 'a:array-index))
      max)))
 
 ;;;** OBJ
@@ -1044,7 +1047,7 @@ text (ASCII) OFF."
     ("uint32" . (unsigned-byte 32))
     ("int64" . (integer ,(- (1- array-dimension-limit))
                         (,(1- array-dimension-limit))))
-    ("uint64" . array-index)
+    ("uint64" . a:array-index)
     ("float32" . single-float)
     ("float64" . double-float)))
 
@@ -1052,7 +1055,7 @@ text (ASCII) OFF."
   `(((unsigned-byte 8) . "uint8")
     ((unsigned-byte 16) . "uint16")
     ((unsigned-byte 32) . "uint32")
-    (array-index . "uint64")
+    (a:array-index . "uint64")
     (single-float . "float32")
     (double-float . "float64")))
 

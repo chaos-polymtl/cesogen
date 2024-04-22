@@ -10,7 +10,7 @@
   (:local-nicknames (#:mesh #:cesogen/mesh)
                     (#:proximity #:cesogen/proximity)
                     (#:serdes #:cesogen/serdes))
-  (:import-from #:alexandria #:array-index #:array-length))
+  (:import-from #:alexandria #:array-length))
 (in-package #:cesogen/scripts/bench-sdf)
 
 ;;;* Implementation

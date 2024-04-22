@@ -1,6 +1,6 @@
 ;;;; mesh.lisp — Mesh classes
 ;;;;
-;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2023 Paul A. Patience <paul@apatience.com>
+;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2024 Paul A. Patience <paul@apatience.com>
 ;;;; SPDX-License-Identifier: MIT
 
 ;;;* Package definition
@@ -9,7 +9,7 @@
   (:documentation "Mesh classes.
 See @CESOGEN-MESH.")
   (:use #:common-lisp)
-  (:import-from #:alexandria #:array-index #:array-length)
+  (:import-from #:alexandria #:array-length)
   (:import-from #:mgl-pax #:defsection #:section #:reader))
 (in-package #:cesogen/mesh)
 
@@ -21,6 +21,11 @@ See @CESOGEN-MESH.")
   (@mesh-triangle section))
 
 ;;;* Implementation
+;;;** Helpers
+
+(deftype array-index ()
+  '(unsigned-byte 32))
+
 ;;;** General operations
 
 (defsection @mesh-operations (:title "General operations")

@@ -1,6 +1,6 @@
 ;;;; proximity.lisp — Proximity queries
 ;;;;
-;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2023 Paul A. Patience <paul@apatience.com>
+;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2024 Paul A. Patience <paul@apatience.com>
 ;;;; SPDX-License-Identifier: MIT
 ;;;;
 ;;;; The bounding volume hierarchy built for the proximity queries and the
@@ -20,7 +20,7 @@ See @CESOGEN-PROXIMITY.")
                     (#:a #:alexandria))
   (:import-from #:numpy-file-format)
   (:import-from #:pathname-utils)
-  (:import-from #:alexandria #:array-index #:array-length)
+  (:import-from #:alexandria #:array-length)
   (:import-from #:mgl-pax #:defsection #:section))
 (in-package #:cesogen/proximity)
 
@@ -59,6 +59,11 @@ description of each:
   \(nor have I read the one above).")
 
 ;;;* Implementation
+;;;** Helpers
+
+(deftype array-index ()
+  '(unsigned-byte 32))
+
 ;;;** Vector operations
 
 (define-modify-macro divf (&rest numbers) /

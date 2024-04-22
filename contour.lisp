@@ -12,7 +12,7 @@ See @CESOGEN-CONTOUR.")
   (:local-nicknames (#:mesh #:cesogen/mesh)
                     (#:serdes #:cesogen/serdes)
                     (#:a #:alexandria))
-  (:import-from #:alexandria #:array-index #:array-length)
+  (:import-from #:alexandria #:array-length)
   (:import-from #:numpy-file-format)
   (:import-from #:pathname-utils)
   (:import-from #:nibbles)
@@ -26,6 +26,9 @@ See @CESOGEN-CONTOUR.")
 
 ;;;* Implementation
 ;;;** Helpers
+
+(deftype array-index ()
+  '(unsigned-byte 32))
 
 ;;; Increments the fill pointer by EXTENSION, adjusting the vector if
 ;;; necessary.
@@ -129,7 +132,8 @@ See @CESOGEN-CONTOUR.")
            (ss (aref spacing 2))
            (fi 0)
            (gi 0))
-      (declare (array-index nc*nr fi gi))
+      (declare (array-length nc*nr)
+               (a:array-index fi gi))
       (symbol-macrolet ((hc 1)
                         (hr nc)
                         (hs nc*nr))
@@ -723,7 +727,7 @@ users to smooth the mesh in a postprocessing step.")
 (defun polygonize (field grid isovalue)
   (declare (optimize speed))
   (let ((vertices (make-array 0 :element-type 'double-float :adjustable t :fill-pointer 0))
-        (faces (make-array 0 :element-type 'a:array-index :adjustable t :fill-pointer 0))
+        (faces (make-array 0 :element-type 'array-index :adjustable t :fill-pointer 0))
         (vertex-table (make-hash-table :test 'eql))
         (origin (mesh:origin grid))
         (spacing (mesh:spacing grid))
@@ -1474,7 +1478,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
              (vertex-table (make-hash-table :size 100))
              (cube-id -1))
         (declare (dynamic-extent cube-scalars cube-gradients)
-                 (array-index nc*nr))
+                 (array-length nc*nr))
         ;; To be perfectly clear, I wrote DO-GRID-CUBES as part of my
         ;; unreleased ISORFGEN/GRID package, and adjusted it to depend on
         ;; no other functions for use in CESOGEN/CONTOUR, way before
@@ -1492,7 +1496,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
             (loop for ci below 8        ; cube indexing
                   for 3*ci from 0 by 3
                   for gi = (aref indices ci) ; grid indexing
-                  for 3*gi of-type array-index = (* 3 gi)
+                  for 3*gi of-type a:array-index = (* 3 gi)
                   do (setf (aref cube-scalars ci) (aref field gi))
                      ;; Not actually normals yet.
                      (unless (null gradient)
@@ -1549,14 +1553,12 @@ Indexed by `(+ (* case 16) + triangle)`.")
                        for eg below 12
                        for 3*eg fixnum from 0 by 3
                        unless (zerop (logand flag (aref +mc-edge-cases+ intersection-case)))
-                         do (let* ((global-edge-index (+ (the array-index
-                                                              (* 6 ; cell shift factor
-                                                                 (+ (aref indices 0)
-                                                                    (aref row-major-index-offsets eg))))
+                         do (let* ((global-edge-index (+ (* 6 ; cell shift factor
+                                                            (+ (aref indices 0)
+                                                               (aref row-major-index-offsets eg)))
                                                          (aref edge-offsets eg)))
                                    (global-vert-index (gethash global-edge-index vertex-table -1)))
-                              (declare (array-index global-edge-index)
-                                       ((or (integer -1 -1) array-index) global-vert-index))
+                              (declare ((or (integer -1 -1) array-index) global-vert-index))
                               ;; The global edge index is for fetch in
                               ;; vertex index and edge map.
                               ;; basically map[edge-idx]index-index
@@ -1574,8 +1576,8 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                               (floor (length points) 3))
                                             (v0 (aref edge-verts-0 eg))
                                             (v1 (aref edge-verts-1 eg))
-                                            (3*v0 (the array-index (* 3 v0)))
-                                            (3*v1 (the array-index (* 3 v1)))
+                                            (3*v0 (* 3 v0))
+                                            (3*v1 (* 3 v1))
                                             (f0 (aref cube-scalars v0))
                                             (f1 (aref cube-scalars v1))
                                             ;; FIXME This is not done in Grosso's implementation.
@@ -1584,6 +1586,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                             ;; the same vertex if there is a small threshold.
                                             (l (cond ((= f0 f1) 0d0) ; so close that it does not matter which
                                                      (t (/ (- isovalue f0) (- f1 f0))))))
+                                       (declare ((integer 0 (8)) v0 v1))
                                        (setf (gethash global-edge-index vertex-table) global-vert-index
                                              (aref current-vert-indices eg) global-vert-index)
                                        ;; Could count the offset manually rather than
@@ -1637,24 +1640,23 @@ Indexed by `(+ (* case 16) + triangle)`.")
                        unless (zerop (logand flag (aref +mc-edge-cases+ intersection-case)))
                          do (let* ((shift (* 5 eg))
                                    (global-edge-index
-                                     (+ (the array-index
-                                             (* 6 ; cell shift factor
-                                                (symbol-macrolet ((hc 1)
-                                                                  (hr nc)
-                                                                  (hs nc*nr))
-                                                  (+ (aref indices 0)
-                                                     (* hc (logand (ash gei-pattern (- (+ 0 shift))) 1))
-                                                     (* hr (logand (ash gei-pattern (- (+ 1 shift))) 1))
-                                                     (* hs (logand (ash gei-pattern (- (+ 2 shift))) 1))))))
+                                     (+ (* 6 ; cell shift factor
+                                           (symbol-macrolet ((hc 1)
+                                                             (hr nc)
+                                                             (hs nc*nr))
+                                             (+ (aref indices 0)
+                                                (* hc (logand (ash gei-pattern (- (+ 0 shift))) 1))
+                                                (* hr (logand (ash gei-pattern (- (+ 1 shift))) 1))
+                                                (* hs (logand (ash gei-pattern (- (+ 2 shift))) 1)))))
                                         (logand (ash gei-pattern (- (+ 3 shift))) #x3)))
                                    (global-vert-index (gethash global-edge-index vertex-table -1)))
-                              (declare (array-index global-edge-index)
-                                       ((or (integer -1 -1) array-index) global-vert-index))
+                              (declare ((or (integer -1 -1) array-index) global-vert-index))
                               (setf (aref current-edge-indices eg) global-edge-index)
                               (multiple-value-bind (v0 v1)
                                   (let ((edge (aref #(16 49 50 32 84 117 118 100 64 81 115 98) eg)))
                                     (values (logand (ash edge -0) #xF)
                                             (logand (ash edge -4) #xF)))
+                                (declare ((integer 0 (8)) v0 v1))
                                 (let* ((f0 (aref cube-scalars v0))
                                        (f1 (aref cube-scalars v1))
                                        ;; FIXME This is not done in Grosso's implementation.
@@ -1676,8 +1678,8 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                        (let* ((global-vert-index
                                                 ;;(hash-table-count vertex-table)
                                                 (floor (length points) 3))
-                                              (3*v0 (the array-index (* 3 v0)))
-                                              (3*v1 (the array-index (* 3 v1))))
+                                              (3*v0 (* 3 v0))
+                                              (3*v1 (* 3 v1)))
                                          (setf (gethash global-edge-index vertex-table) global-vert-index
                                                (aref current-vert-indices eg) global-vert-index)
                                          ;; Could count the offset manually rather than
@@ -2068,11 +2070,11 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                               #+(or)
                                               (format t "tcon ~{~A~^ ~}~%" (coerce tri-con 'list))
                                               (flet ((distance-ring-ints-modulo (d1 d2) ; name??
-                                                       (declare (fixnum d1 d2))
-                                                       (let ((r (abs (- d1 d2))))
-                                                         (if (> r 2) (- 6 r) r)))
-                                                     (midpoint-ring-int-modulo (d1 d2)
-                                                       (declare (fixnum d1 d2))
+                                                       (declare ((integer 0 (6)) d1 d2))
+                                                       (let ((r (abs (- d1 d2)))) ; [0..5]
+                                                         (if (> r 2) (- 6 r) r))) ; [0..3]
+                                                     (midpoint-ring-int-modulo (d1 d2) ; [0..5]
+                                                       (declare ((integer 0 (6)) d1 d2))
                                                        (let ((dmin (min d1 d2))
                                                              (dmax (max d1 d2)))
                                                          (if (eql dmin (mod (+ 2 dmax) 6))
@@ -2081,8 +2083,8 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                                 (loop for r below contour-size
                                                       for tid1 = (contour-edge contour r)
                                                       for tid2 = (contour-edge contour (mod (1+ r) contour-size))
-                                                      for cid1 = (aref tri-con tid1)
-                                                      for cid2 = (aref tri-con tid2)
+                                                      for cid1 of-type (integer 0 (6)) = (aref tri-con tid1)
+                                                      for cid2 of-type (integer 0 (6)) = (aref tri-con tid2)
                                                       for idist = (distance-ring-ints-modulo cid1 cid2)
                                                       do (case idist
                                                            (0 (add-triangle (aref current-vert-indices tid1)
@@ -2101,7 +2103,6 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                                                      (l2 (sqnorm (- (e-vert tid2 0) (aref hvt (+ 3*cid1 0)))
                                                                                  (- (e-vert tid2 1) (aref hvt (+ 3*cid1 1)))
                                                                                  (- (e-vert tid2 2) (aref hvt (+ 3*cid1 2))))))
-                                                                (declare (array-index 3*cid1 3*cid2))
                                                                 ;; Triangulate along shortest diagonal
                                                                 (cond ((< l1 l2)
                                                                        (add-triangle (aref current-vert-indices tid1)
