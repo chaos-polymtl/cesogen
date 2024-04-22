@@ -15,6 +15,7 @@
   (:import-from #:try)
   (:import-from #:nibbles)
   (:import-from #:pathname-utils)
+  (:import-from #:trivial-benchmark)    ; temporary
   (:export #:test-contour))
 (in-package #:cesogen/test-contour)
 
@@ -274,6 +275,12 @@
 #+(or)                                  ; 290 ms
 (multiple-value-bind (grid field) (parse-f64-sdf *converted-reference-skull-file*)
   (time (contour* grid field 801.3d0)))
+
+#+(or)
+(benchmark:with-timing (10)
+  (multiple-value-bind (grid field) (parse-f64-sdf *converted-reference-skull-file*)
+    (contour* grid field 801.3d0)))
+
 
 #+(or)                                  ; 940 ms
 (uiop:with-temporary-file (:pathname pathname :type "off")
