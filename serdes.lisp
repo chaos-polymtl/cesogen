@@ -1680,7 +1680,9 @@ text (ASCII) STL."
                 ((simple-array array-index (*)) cells))
        (ecase format
          (:binary
-          (write-sequence (make-array 80) output) ; Header
+          (write-sequence (make-array 80 :element-type '(unsigned-byte 8)
+                                         :initial-element 0)
+                          output) ; Header
           (nibbles:write-ub32/le (floor (length cells) 3) output)
           (loop for i below (length cells) by 3 do
             (let* ((j (* 3 (aref cells (+ i 0))))
