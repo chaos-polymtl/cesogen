@@ -119,6 +119,32 @@ See @CESOGEN-CONTOUR.")
              (a:lerp ,a (aref ,v1 (+ ,start1 2)) (aref ,v2 (+ ,start2 2))))
        ,out)))
 
+(defmacro trilerp (values xd yd zd &key (start 0) (stride 1))
+  (a:once-only (values xd yd zd start stride)
+    (flet ((f (i) `(aref ,values (+ ,start (* ,i ,stride)))))
+      `(+
+        (* (- 1 ,zd)
+           (+ (* (- 1 ,yd)
+                 (+ (* (- 1 ,xd) ,(f 0)) (* ,xd ,(f 1))))
+              (* ,yd
+                 (+ (* (- 1 ,xd) ,(f 2)) (* ,xd ,(f 3))))))
+        (* ,zd
+           (+ (* (- 1 ,yd)
+                 (+ (* (- 1 ,xd) ,(f 4)) (* ,xd ,(f 5))))
+              (* ,yd
+                 (+ (* (- 1 ,xd) ,(f 6)) (* ,xd ,(f 7))))))))))
+
+(defmacro vtrilerp-into (out points xd yd zd &key (out-start 0))
+  (a:once-only (out points xd yd zd out-start)
+    `(progn
+       (setf (aref ,out (+ ,out-start 0))
+             (trilerp ,points ,xd ,yd ,zd :start 0 :stride 3)
+             (aref ,out (+ ,out-start 1))
+             (trilerp ,points ,xd ,yd ,zd :start 1 :stride 3)
+             (aref ,out (+ ,out-start 2))
+             (trilerp ,points ,xd ,yd ,zd :start 2 :stride 3))
+       ,out)))
+
 ;;; TODO: Check that the results are similar to central difference.
 (declaim (ftype (function (mesh:uniform-mesh (simple-array double-float (*)))
                           (values (simple-array double-float (*)) &optional))
@@ -1534,7 +1560,41 @@ Indexed by `(+ (* case 16) + triangle)`.")
              ;; Presumably, since contour index is in [0..3],
              ;; however I have not yet seen an n-contours of 4.
              ((integer 0 4) n-contours))
-    (labels ((logande2-int (integer1 integer2)
+    (labels ((add-point-lerp (cube-points cube-gradients l start1 start2)
+               ;; Could count the offset manually rather than
+               ;; using the fill pointer.
+               (let ((out-start (length points)))
+                 (declare ((vector double-float) points))
+                 (with-known-inefficiencies
+                   (setf points (extend-vector points 3))
+                   (vlerp-into points cube-points cube-points l
+                               :out-start out-start :start1 start1 :start2 start2)
+                   (unless (null gradient)
+                     (locally (declare ((vector double-float) normals))
+                       (setf normals (extend-vector normals 3))
+                       (vlerp-into normals cube-gradients cube-gradients l
+                                   :out-start out-start :start1 start1 :start2 start2)
+                       (nvnormalize* normals :start out-start))))))
+             (add-point-trilerp (cube-points cube-gradients xd yd zd)
+               (let ((out-start (length points)))
+                 (declare ((vector double-float) points))
+                 (with-known-inefficiencies
+                   (setf points (extend-vector points 3))
+                   (vtrilerp-into points cube-points xd yd zd :out-start out-start)
+                   (unless (null gradient)
+                     (locally (declare ((vector double-float) normals))
+                       (setf normals (extend-vector normals 3))
+                       (vtrilerp-into normals cube-gradients xd yd zd :out-start out-start)
+                       (nvnormalize* normals :start out-start))))))
+             (add-triangle (i0 i1 i2)
+               (let ((length (length triangles)))
+                 (declare ((vector array-index) triangles))
+                 (with-known-inefficiencies
+                   (setf triangles (extend-vector triangles 3)
+                         (aref triangles (+ length 0)) i0
+                         (aref triangles (+ length 1)) i1
+                         (aref triangles (+ length 2)) i2))))
+             (logande2-int (integer1 integer2)
                (if (logande2 integer1 integer2) 1 0))
              (gvi (i)                   ; global vertex indices
                (aref current-vert-indices i))
@@ -1544,14 +1604,6 @@ Indexed by `(+ (* case 16) + triangle)`.")
                (aref tri-indices i))
              ((setf evi) (new-value i)
                (setf (aref tri-indices i) new-value))
-             (add-triangle (i0 i1 i2)
-               (let ((length (length triangles)))
-                 (declare ((vector array-index) triangles))
-                 (with-known-inefficiencies
-                   (setf triangles (extend-vector triangles 3)
-                         (aref triangles (+ length 0)) i0
-                         (aref triangles (+ length 1)) i1
-                         (aref triangles (+ length 2)) i2))))
              ;; All these are for p-slice.
              (segment (e pos)
                (case pos
@@ -1691,8 +1743,6 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                           (floor (length points) 3))
                                         (v0 (aref edge-verts-0 eg))
                                         (v1 (aref edge-verts-1 eg))
-                                        (3*v0 (* 3 v0))
-                                        (3*v1 (* 3 v1))
                                         (f0 (aref cube-scalars v0))
                                         (f1 (aref cube-scalars v1))
                                         ;; FIXME This is not done in Grosso's implementation.
@@ -1704,21 +1754,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                    (declare ((integer 0 (8)) v0 v1))
                                    (setf (gethash global-edge-index vertex-table) global-vert-index
                                          (gvi eg) global-vert-index)
-                                   ;; Could count the offset manually rather than
-                                   ;; using the fill pointer.
-                                   (with-known-inefficiencies
-                                     (let ((out-start (length points)))
-                                       (declare ((array double-float (*)) points))
-                                       (setf points (extend-vector points 3))
-                                       (vlerp-into points corners corners l
-                                                   :out-start out-start :start1 3*v0 :start2 3*v1))
-                                     (unless (null gradient)
-                                       (let ((out-start (length normals)))
-                                         (declare ((array double-float (*)) normals))
-                                         (setf normals (extend-vector normals 3))
-                                         (vlerp-into normals cube-gradients cube-gradients l
-                                                     :out-start out-start :start1 3*v0 :start2 3*v1)
-                                         (nvnormalize* normals :start out-start))))))
+                                   (add-point-lerp corners cube-gradients l (* 3 v0) (* 3 v1))))
                                 (t (setf (gvi eg) global-vert-index)))))
              ;; Compute triangles
              (loop for tind below 16 by 3
@@ -1771,11 +1807,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                    ;; the same vertex if there is a small threshold.
                                    (l (cond ((= f0 f1) 0d0) ; so close that it does not matter which
                                             (t (/ (- isovalue f0) (- f1 f0))))))
-                              #+(or)
-                              (format t "f0 ~,6F f1 ~,6F isovalue ~,6F l ~,6F~%" f0 f1 isovalue l)
                               (setf (aref e-coord eg) l))
-                            #+(or)
-                            (format t "gvi ~A hash count ~A ~A~%" global-vert-index (hash-table-count vertex-table) (floor (length points) 3))
                             (cond ((minusp global-vert-index)
                                    ;; FIXME Sometimes I call hash-table-count, others
                                    ;; (floor (length points) 3).
@@ -1783,26 +1815,11 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                    ;; FIXME WHAT??? the hash table count and length points lengths change.
                                    (let* ((global-vert-index
                                             ;;(hash-table-count vertex-table)
-                                            (floor (length points) 3))
-                                          (3*v0 (* 3 v0))
-                                          (3*v1 (* 3 v1)))
+                                            (floor (length points) 3)))
                                      (setf (gethash global-edge-index vertex-table) global-vert-index
                                            (gvi eg) global-vert-index)
-                                     ;; Could count the offset manually rather than
-                                     ;; using the fill pointer.
-                                     (with-known-inefficiencies
-                                       (let ((out-start (length points)))
-                                         (declare ((array double-float (*)) points))
-                                         (setf points (extend-vector points 3))
-                                         (vlerp-into points corners corners (aref e-coord eg)
-                                                     :out-start out-start :start1 3*v0 :start2 3*v1))
-                                       (unless (null gradient)
-                                         (let ((out-start (length normals)))
-                                           (declare ((array double-float (*)) normals))
-                                           (setf normals (extend-vector normals 3))
-                                           (vlerp-into normals cube-gradients cube-gradients (aref e-coord eg)
-                                                       :out-start out-start :start1 3*v0 :start2 3*v1)
-                                           (nvnormalize* normals :start out-start))))))
+                                     (add-point-lerp corners cube-gradients
+                                                     (aref e-coord eg) (* 3 v0) (* 3 v1))))
                                   (t (setf (gvi eg) global-vert-index))))))
              #+(or)
              (format t "verts ~{~A ~}~%" (coerce current-vert-indices 'list))
@@ -2042,38 +2059,8 @@ Indexed by `(+ (* case 16) + triangle)`.")
                             for u = (aref hvt (+ 3*i 0))
                             for v = (aref hvt (+ 3*i 1))
                             for w = (aref hvt (+ 3*i 2))
-                            do (macrolet ((c (points point-index coord-index)
-                                            `(aref ,points ,(+ coord-index (* 3 point-index))))
-                                          ;; This looks similar to a trilinear interpolation.
-                                          ;; Actually, this is exactly a trilinear interpolation.
-                                          ;; I should implement it somewhere more convenient,
-                                          ;; since I use it also elsewhere.
-                                          ;; Need to make a nice interface-like macro.
-                                          (compute (ps ci)
-                                            `(+ (* (- 1 w)
-                                                   (+ (* (- 1 v)
-                                                         (+ (c ,ps 0 ,ci) (* u (- (c ,ps 1 ,ci) (c ,ps 0 ,ci)))))
-                                                      (* v
-                                                         (+ (c ,ps 2 ,ci) (* u (- (c ,ps 3 ,ci) (c ,ps 2 ,ci)))))))
-                                              (* w
-                                                 (+ (* (- 1 v)
-                                                       (+ (c ,ps 4 ,ci) (* u (- (c ,ps 5 ,ci) (c ,ps 4 ,ci)))))
-                                                    (* v
-                                                       (+ (c ,ps 6 ,ci) (* u (- (c ,ps 7 ,ci) (c ,ps 6 ,ci))))))))))
-                                 (let ((j (length points)))
-                                   (declare ((array double-float (*)) points normals))
-                                   (with-known-inefficiencies
-                                     (setf points (extend-vector points 3)
-                                           (evi i) (floor j 3)
-                                           (aref points (+ j 0)) (compute corners 0)
-                                           (aref points (+ j 1)) (compute corners 1)
-                                           (aref points (+ j 2)) (compute corners 2))
-                                     (unless (null gradient)
-                                       (setf normals (extend-vector normals 3)
-                                             (aref normals (+ j 0)) (compute cube-gradients 0)
-                                             (aref normals (+ j 1)) (compute cube-gradients 1)
-                                             (aref normals (+ j 2)) (compute cube-gradients 2))
-                                       (nvnormalize* normals :start j))))))
+                            do (setf (evi i) (floor (length points) 3))
+                               (add-point-trilerp corners cube-gradients u v w))
                       ;; TODO: tri-con is more like a ub8 or something.
                       ;; Also, what is the meaning of the name...? Connectivity?
                       (let ((tri-con (make-array 12 :element-type 'fixnum)))
@@ -2233,36 +2220,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                         (add-triangle (cegvi contour tri)
                                                       (cegvi contour (mod (1+ tri) contour-size))
                                                       last-point-index))
-                                 finally
-                                    ;; This macro is the same as above.
-                                    ;; Factor out somehow.
-                                    (macrolet ((c (points point-index coord-index)
-                                                 `(aref ,points ,(+ coord-index (* 3 point-index))))
-                                               ;; This looks similar to a trilinear interpolation.
-                                               (compute (ps ci)
-                                                 `(+ (* (- 1 w)
-                                                        (+ (* (- 1 v)
-                                                              (+ (c ,ps 0 ,ci) (* u (- (c ,ps 1 ,ci) (c ,ps 0 ,ci)))))
-                                                           (* v
-                                                              (+ (c ,ps 2 ,ci) (* u (- (c ,ps 3 ,ci) (c ,ps 2 ,ci)))))))
-                                                   (* w
-                                                      (+ (* (- 1 v)
-                                                            (+ (c ,ps 4 ,ci) (* u (- (c ,ps 5 ,ci) (c ,ps 4 ,ci)))))
-                                                         (* v
-                                                            (+ (c ,ps 6 ,ci) (* u (- (c ,ps 7 ,ci) (c ,ps 6 ,ci))))))))))
-                                      (let ((j (length points)))
-                                        (declare ((array double-float (*)) points normals))
-                                        (with-known-inefficiencies
-                                          (setf points (extend-vector points 3)
-                                                (aref points (+ j 0)) (compute corners 0)
-                                                (aref points (+ j 1)) (compute corners 1)
-                                                (aref points (+ j 2)) (compute corners 2))
-                                          (unless (null gradient)
-                                            (setf normals (extend-vector normals 3)
-                                                  (aref normals (+ j 0)) (compute cube-gradients 0)
-                                                  (aref normals (+ j 1)) (compute cube-gradients 1)
-                                                  (aref normals (+ j 2)) (compute cube-gradients 2))
-                                            (nvnormalize* normals :start j)))))))))))))))))))
+                                 finally (add-point-trilerp corners cube-gradients u v w)))))))))))))))
     (values (copy-seq points) (copy-seq triangles))))
 
 ;;; mcGL has the .iso and .csg files, the former for isosurface values,
