@@ -1615,9 +1615,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                (setf (aref segments e)
                      (ecase pos
                        (0 (logior (ash val 0) (logand #xF0 (aref segments e))))
-                       (1 (logior (ash val 4) (logand #x0F (aref segments e))))))
-               #+(or)
-               (format t "set e ~A val ~A -> ~A~%" e val (segment e pos)))
+                       (1 (logior (ash val 4) (logand #x0F (aref segments e)))))))
              (unset-segment (e)
                (setf (aref segments e) #xFF))
              (segment-set-p (e)
@@ -1708,16 +1706,18 @@ Indexed by `(+ (* case 16) + triangle)`.")
                      (setf intersection-case (logior intersection-case (ash 1 ci)))))
           (cond
             ((not (eql 105 (aref +mc-ambiguous-triangle-cases+ intersection-case)))
-             #+(or)
-             (format t "~A tris ~A case ~A lut ~A not p_slice~%"
-                     cube-id
-                     (floor (length triangles) 3)
-                     intersection-case (aref +mc-ambiguous-triangle-cases+ intersection-case))
              ;; Compute vertices
              (loop for flag fixnum = 1 then (ash flag 1)
                    for eg below 12
                    for 3*eg below (* 3 12) by 3
                    unless (zerop (logand flag (aref +mc-edge-cases+ intersection-case)))
+                     ;; The global edge index is for fetch in
+                     ;; vertex index and edge map.
+                     ;; basically map[edge-idx]index-index
+                     ;;
+                     ;; Apparently it's the vertex global index + edge offset.
+                     ;; global index is global_index(ix,iy,iz), which is row-major
+                     ;; index.
                      do (let* ((global-edge-index
                                  (with-known-inefficiencies
                                    ;; This is really a bignum.
@@ -1727,15 +1727,6 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                       (aref edge-offsets eg))))
                                (global-vert-index (gethash global-edge-index vertex-table -1)))
                           (declare ((or (integer -1 -1) array-index) global-vert-index))
-                          ;; The global edge index is for fetch in
-                          ;; vertex index and edge map.
-                          ;; basically map[edge-idx]index-index
-                          ;;
-                          ;; Apparently it's the vertex global index + edge offset.
-                          ;; global index is global_index(ix,iy,iz), which is row-major
-                          ;; index.
-                          #+(or)
-                          (format t "gvi ~A hash count ~A ~A~%" global-vert-index (hash-table-count vertex-table) (floor (length points) 3))
                           (cond ((minusp global-vert-index)
                                  ;; FIXME Why do they change?
                                  (let* ((global-vert-index
@@ -1763,13 +1754,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                      do (add-triangle (gvi (aref +mc-triangle-cases+ (+ tri-index 2)))
                                       (gvi (aref +mc-triangle-cases+ (+ tri-index 1)))
                                       (gvi (aref +mc-triangle-cases+ (+ tri-index 0))))))
-            (t
-             ;; (format t "p_slice~%")
-             #+(or)
-             (format t "~A tris ~A case ~A lut ~A p_slice~%"
-                     cube-id
-                     (floor (length triangles) 3)
-                     intersection-case (aref +mc-ambiguous-triangle-cases+ intersection-case))
+            (t                          ; p-slice
              ;; Compute vertices.
              ;;
              ;; I tried putting this one in the not p-slice case (above),
@@ -1821,8 +1806,6 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                      (add-point-lerp corners cube-gradients
                                                      (aref e-coord eg) (* 3 v0) (* 3 v1))))
                                   (t (setf (gvi eg) global-vert-index))))))
-             #+(or)
-             (format t "verts ~{~A ~}~%" (coerce current-vert-indices 'list))
              ;; Compute oriented contours
              (replace segments #(#xFF #xFF #xFF #xFF #xFF #xFF #xFF #xFF #xFF #xFF #xFF #xFF))
              (replace f-flag #(nil nil nil nil nil nil))
@@ -1843,9 +1826,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                            (if (>= f1 isovalue) 2 0)
                                            (if (>= f2 isovalue) 4 0)
                                            (if (>= f3 isovalue) 8 0))
-                   do #+(or) (format t "~A ~A ~A ~A ~A ~A ~A ~A ~,6F ~,6F ~,6F ~,6F face-case ~A~%"
-                                     v0 v1 v2 v3 e0 e1 e2 e3 f0 f1 f2 f3 face-case)
-                      (ecase face-case
+                   do (ecase face-case
                         ((0 15))
                         (1 (set-segment e0 0 e3) (set-segment e3 1 e0))
                         (2 (set-segment e1 0 e0) (set-segment e0 1 e1))
@@ -1929,12 +1910,10 @@ Indexed by `(+ (* case 16) + triangle)`.")
                        initially (setf (cei n-contours pos) e-start)
                        until (eql e-to e-start)
                        do (incf pos)
-                       #+(or)
-                         (format t "E-START ~A E-TO ~A~%" e-start e-to)
-                         (setf (cei n-contours pos) e-to
-                               e-from e-to
-                               e-to (segment e-from 0))
-                         (unset-segment e-from)
+                          (setf (cei n-contours pos) e-to
+                                e-from e-to
+                                e-to (segment e-from 0))
+                          (unset-segment e-from)
                        finally (setf (contour-size n-contours) (1+ pos))
                                (incf n-contours))))
              (let ((ui (make-array 2 :element-type 'double-float))
@@ -1998,8 +1977,6 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                        (* (aref f 5) (aref ui 1)))))
                             (setf (aref wi 1) (if (= g1 g2) -1d0
                                                   (/ (- isovalue g1) (- g2 g1)))))))
-                   #+(or)
-                   (format t "b ~A d ~A a ~A ui0 ~A ui1 ~A~%" b d a (aref ui 0) (aref ui 1))
                    (when (aref f-flag 0)
                      (setf (aref wi (if (< (aref wi 0) (aref wi 1)) 0 1)) 0d0))
                    (when (aref f-flag 1)
@@ -2068,13 +2045,11 @@ Indexed by `(+ (* case 16) + triangle)`.")
                           (unless (eql contour %not-tunnel)
                             ;; Tunnels
                             (let ((contour-size (contour-size contour)))
-                              ;; (format t "ecoord ~{~A ~}~%" (coerce e-coord 'list))
                               (loop for r below contour-size
                                     for ci = (cei contour r)
                                     for u-edge = (e-vert ci 0)
                                     for v-edge = (e-vert ci 1)
                                     for w-edge = (e-vert ci 2)
-                                    ;;do (format t "r ~A ci ~A ue ~A ve ~A we ~A~%" r ci u-edge v-edge w-edge)
                                     ;; This is like looking for the shortest thing.
                                     do (loop with index = 255
                                              with dist = 1000d0 ; TODO: What does this mean? Just a big number?
@@ -2084,14 +2059,9 @@ Indexed by `(+ (* case 16) + triangle)`.")
                                                         (- u-edge (aref hvt (+ 3*s 0)))
                                                         (- v-edge (aref hvt (+ 3*s 1)))
                                                         (- w-edge (aref hvt (+ 3*s 2))))
-                                             ;; do (format t "s ~A val ~A" s val)
                                              when (< val dist)
                                                do (setf index s dist val)
-                                                  ;; (format t " -> index ~A dist ~A~%" index dist)
-                                                  ;; else do (format t "~%")
                                              finally (setf (aref tri-con ci) index)))
-                              #+(or)
-                              (format t "tcon ~{~A~^ ~}~%" (coerce tri-con 'list))
                               (loop for r below contour-size
                                     for tid1 = (cei contour r)
                                     for tid2 = (cei contour (mod (1+ r) contour-size))
