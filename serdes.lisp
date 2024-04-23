@@ -35,6 +35,36 @@ See @CESOGEN-SERDES.")
 (deftype array-index ()
   '(unsigned-byte 32))
 
+;;; Opening a stream with :ELEMENT-TYPE :DEFAULT in SBCL results in a
+;;; bivalent stream, for which STREAM-ELEMENT-TYPE returns 'CHARACTER.
+;;; (Clasp's default element type is also 'CHARACTER.)
+;;; The bivalent parsers will succeed only on Clasp or implementations
+;;; with SBCL-like bivalent streams, though no compilation error is
+;;; signaled on incompatible implementations because I have not tested
+;;; them.
+
+(defun ensure-character-stream (stream)
+  #+clasp
+  (setf (stream-element-type stream) 'character)
+  #-clasp
+  (unless (subtypep (stream-element-type stream) 'character)
+    (error "~@<Expected character stream, got ~S stream.~:@>"
+           (stream-element-type stream))))
+
+(defun ensure-binary-stream (stream)
+  #+clasp
+  (setf (stream-element-type stream) '(unsigned-byte 8))
+  #-clasp
+  (unless (subtypep (stream-element-type stream) '(unsigned-byte 8))
+    (error "~@<Expected octet stream, got ~S stream.~:@>"
+           (stream-element-type stream))))
+
+(defun ensure-bivalent-binary-stream (stream)
+  #+clasp
+  (setf (stream-element-type stream) '(unsigned-byte 8))
+  #-clasp                     ; Hope that they are bivalent like SBCL's.
+  nil)
+
 (defun eol-name (char)
   "Return a suitable name for the end-of-line CHAR as a string."
   #.`(ecase char
@@ -260,6 +290,7 @@ This function is inlinable."
   (declare (optimize speed))
   (etypecase output
     (stream
+     (ensure-character-stream output)
      (let ((points (mesh:points mesh))
            (cells (mesh:cells mesh))
            (*print-pretty* nil)
@@ -278,7 +309,8 @@ This function is inlinable."
          (princ (1+ (aref cells (+ i 1))) output) (write-char #\Space output)
          (princ (1+ (aref cells (+ i 2))) output) (write-char #\Linefeed output))))
     (pathname
-     (uiop:with-output-file (output output :if-exists :supersede)
+     (uiop:with-output-file (output output :element-type 'character
+                                           :if-exists :supersede)
        (serialize-obj mesh output)))))
 
 (declaim (ftype (function ((or stream pathname))
@@ -291,9 +323,7 @@ This function is inlinable."
            (inline read-chars-into-until skip-chars-until))
   (etypecase input
     (stream
-     (unless (subtypep (stream-element-type input) 'character)
-       (error "~@<Expected character stream, got ~S stream.~:@>"
-              (stream-element-type input)))
+     (ensure-character-stream input)
      (with-standard-io-syntax
        (let ((buffer (make-string 128))
              (unreadp nil)
@@ -572,6 +602,7 @@ text (ASCII) OFF."
                 ((simple-array array-index (*)) cells))
        (ecase format
          (:binary
+          (ensure-binary-stream output)
           (multiple-value-bind (type index) (smallest-index-type cells)
             (unless (subtypep type '(unsigned-byte 32))
               (error "Index ~A exceeds binary OFF limit of 32 bits." index)))
@@ -588,6 +619,7 @@ text (ASCII) OFF."
             (nibbles:write-ub32/be-sequence cells output :start i :end (+ i 3))
             (nibbles:write-ub32/be 0 output))) ; Colors
          (:text
+          (ensure-character-stream output)
           (let ((*read-default-float-format* 'double-float))
             (write-string #.(format nil "OFF~C" #\Linefeed) output)
             (princ (floor (length points) 3) output)
@@ -627,9 +659,7 @@ text (ASCII) OFF."
            (inline read-chars-into-until skip-chars-until))
   (etypecase input
     (stream
-     (unless (subtypep (stream-element-type input) 'character)
-       (error "~@<Expected character stream, got ~S stream.~:@>"
-              (stream-element-type input)))
+     (ensure-character-stream input)
      (with-standard-io-syntax
        (let ((buffer (make-string 128))
              (unreadp nil)
@@ -904,6 +934,7 @@ text (ASCII) OFF."
                       (binaryp
                        (skip-to-eol)
                        (assert (null unreadp))
+                       (ensure-bivalent-binary-stream input)
                        (when componentsp
                          (let ((num-components (tally/binary)))
                            (unless (eql num-components 3)
@@ -1087,6 +1118,7 @@ text (ASCII) PLY."
            (error "Index ~A exceeds PLY limit of 32 bits." index)))
        (ecase format
          (:binary
+          (ensure-binary-stream output)
           (macrolet ((write-sequence* (string stream)
                        `(write-sequence
                          ,(if (constantp string)
@@ -1125,6 +1157,7 @@ text (ASCII) PLY."
             (write-byte 3 output)
             (nibbles:write-ub32/le-sequence cells output :start i :end (+ i 3))))
          (:text
+          (ensure-character-stream output)
           (let ((*read-default-float-format* 'double-float))
             (write-string #.(format nil "ply~C~
                                          format ascii 1.0~C~
@@ -1240,9 +1273,7 @@ text (ASCII) PLY."
            (inline read-chars-into-until skip-chars-until))
   (etypecase input
     (stream
-     (unless (subtypep (stream-element-type input) 'character)
-       (error "~@<Expected character stream, got ~S stream.~:@>"
-              (stream-element-type input)))
+     (ensure-character-stream input)
      (with-standard-io-syntax
        (let ((buffer (make-string 128))
              (unreadp nil)
@@ -1579,7 +1610,8 @@ text (ASCII) PLY."
               ;; Wait, is there even any error to report in the binary
               ;; section?
               (unless at-eol-p
-                (skip-chars-until (lambda (c) (eql c #\Linefeed)) input))))
+                (skip-chars-until (lambda (c) (eql c #\Linefeed)) input))
+              (ensure-bivalent-binary-stream input)))
            (funcall
             (compile
              nil
@@ -1680,6 +1712,7 @@ text (ASCII) STL."
                 ((simple-array array-index (*)) cells))
        (ecase format
          (:binary
+          (ensure-binary-stream output)
           (write-sequence (make-array 80 :element-type '(unsigned-byte 8)
                                          :initial-element 0)
                           output) ; Header
@@ -1713,6 +1746,7 @@ text (ASCII) STL."
               ;; Attribute byte count — should be zero.
               (nibbles:write-ub16/le 0 output))))
          (:text
+          (ensure-character-stream output)
           (let ((*print-pretty* nil)
                 (*read-default-float-format* 'double-float))
             (write-string #.(format nil "solid~C" #\Linefeed) output)
@@ -2027,6 +2061,15 @@ text (ASCII) STL."
                                  num-triangles)))))))
     (etypecase input
       (stream
+       #+clasp
+       (progn
+         (ensure-binary-stream input)
+         (when (binaryp input)
+           (return-from deserialize-stl
+             (deserialize-stl/binary input)))
+         (ensure-character-stream input)
+         (deserialize-stl/text input))
+       #-clasp
        (let ((element-type (stream-element-type input)))
          (unless (or (subtypep element-type 'character) ; Possibly bivalent on SBCL
                      (a:type= element-type '(unsigned-byte 8)))
@@ -2040,12 +2083,17 @@ text (ASCII) STL."
                   element-type))
          (deserialize-stl/text input)))
       (pathname
-       ;; Bivalent streams are slower, so reopen the file when text
-       ;; format instead.
        (uiop:with-input-file (input input :element-type '(unsigned-byte 8))
          (when (binaryp input)
            (return-from deserialize-stl
-             (deserialize-stl/binary input))))
+             (deserialize-stl/binary input)))
+         #+clasp
+         (progn
+           (ensure-character-stream input)
+           (deserialize-stl/text input)))
+       ;; Bivalent streams are slower on SBCL, so reopen the file when
+       ;; text format.
+       #-clasp
        (uiop:with-input-file (input input :element-type 'character)
          (deserialize-stl/text input))))))
 
@@ -2293,6 +2341,7 @@ text (ASCII) VTK."
                 ((simple-array array-index (*)) cells))
        (ecase format
          (:binary
+          (ensure-binary-stream output)
           (format-octets
            output
            "# vtk DataFile Version 5.1" #\Linefeed #\Linefeed
@@ -2347,6 +2396,7 @@ text (ASCII) VTK."
             (write-byte 3 output)
             (nibbles:write-ub32/le-sequence cells output :start i :end (+ i 3))))
          (:text
+          (ensure-character-stream output)
           (let ((*read-default-float-format* 'double-float))
             (format-chars
              output
@@ -2404,6 +2454,7 @@ text (ASCII) VTK."
         (uiop:with-output-file (output output :element-type 'character
                                               :if-exists :supersede)
           (serialize-vtk mesh output :format format)))))))
+
 ;;; Hmm... I guess for the data, just do the same as nibbles, since that's what's going to be done...
 ;;; And plus, it's probably less common for that data.
 #+(or)
