@@ -191,118 +191,143 @@ If both are provided, BOUNDS is interpreted as the origin."
             (aref bounds 5) (upper (aref origin 2) (aref spacing 2) (aref dimensions 2)))
       bounds)))
 
-;;;** Triangle meshes
+;;;** Unstructured meshes
 
-(defsection @mesh-triangle (:title "Triangle meshes")
-  (triangle-mesh class)
-  (points (reader triangle-mesh))
-  (cells (reader triangle-mesh))
-  (point-data (reader triangle-mesh))
-  (cell-data (reader triangle-mesh))
-  (print-object (method () (triangle-mesh t)))
-  (make-triangle-mesh function)
-  (bounds (method () (triangle-mesh)))
-  (point-distances (method () (triangle-mesh function)))
-  (cell-distances (method () (triangle-mesh function))))
+(defsection @mesh-unstructured (:title "Unstructured meshes")
+  (unstructured-mesh class)
+  (points (reader unstructured-mesh))
+  (cells (reader unstructured-mesh))
+  (point-data (reader unstructured-mesh))
+  (cell-data (reader unstructured-mesh))
+  (print-object (method () (unstructured-mesh t))))
 
-(defclass triangle-mesh ()
+(defclass unstructured-mesh ()
   ((%points
     :initarg :points
     :reader points
     :type (simple-array double-float (*))
-    :documentation "Points of the triangle mesh.")
+    :documentation "Points of the mesh.")
    (%cells
     :initarg :cells
     :reader cells
     :type (simple-array array-index (*))
-    :documentation "Cells of the triangle mesh.")
+    :documentation "Cells of the mesh.")
    (%point-data
     :initarg :point-data
     :reader point-data
     :type hash-table
-    :documentation "Point data of the triangle mesh.")
+    :documentation "Point data of the mesh.")
    (%cell-data
     :initarg :cell-data
     :reader cell-data
     :type hash-table
-    :documentation "Cell data of the triangle mesh."))
+    :documentation "Cell data of the mesh."))
   (:default-initargs
    :points (error "POINTS is required.")
    :cells (error "CELLS is required.")
    :point-data (make-hash-table :test 'equal)
    :cell-data (make-hash-table :test 'equal))
-  (:documentation "Triangle mesh.
-Triangle meshes are stored as points and cells, i.e., triangles.
+  (:documentation "Abstract class for all unstructured meshes.
+Unstructured meshes are stored as points and cells, i.e., triangles,
+tetrahedra, etc.
 The points are stored in a flat vector of consecutive coordinates, e.g.,
 `#(x1 y1 z1 x2 y2 z2 …)`, and the cells are stored in a flat vector of
 consecutive point indices (not offsets into the points vector)."))
 
-(defmethod print-object ((mesh triangle-mesh) stream)
+(defmethod print-object ((mesh unstructured-mesh) stream)
   "Print MESH to STREAM with its point and cell count.
 Also print the count of point data and cell data if nonzero."
   (print-unreadable-object (mesh stream :type t)
     (format stream "~@<points ~A cells ~A~@[ point-data ~A~]~@[ cell-data ~A~]~:@>"
             (floor (length (points mesh)) 3)
-            (floor (length (cells mesh)) 3)
+            (floor (length (cells mesh))
+                   ;; TODO: Move this to some appropriately named generic function.
+                   (etypecase mesh
+                     (triangle-mesh 3)
+                     (tetrahedral-mesh 4)))
             (let ((n (hash-table-count (point-data mesh))))
               (if (plusp n) n nil))
             (let ((n (hash-table-count (cell-data mesh))))
-              (if (plusp n) n nil)))))
+              (if (plusp n) n nil))))
+  mesh)
+
+;;; Make a generic MAKE-MESH?
 
 ;;; A hypothetical clean operation would drop unused points, so do not
 ;;; bother here.
+(defun make-homogeneous-mesh (result-type points cells point-data cell-data)
+  "Make a homogeneous mesh from POINTS and CELLS.
+If CELLS is NIL, indexate the unindexed homogeneous mesh stored in
+POINTS."
+  (symbol-macrolet ((point-length 3))
+    (let ((cell-length (ecase result-type
+                         (triangle-mesh 3)
+                         (tetrahedral-mesh 4))))
+      (cond
+        ((null cells)
+         (let ((num-coords (length points)))
+           (unless (zerop (mod num-coords point-length))
+             (error "~@<Unindexed cells ~S contains ~A trailing coordinate~:P.~:@>"
+                    (type-of points) (mod num-coords point-length)))
+           (let ((num-indices (floor num-coords point-length)))
+             (unless (zerop (mod num-indices cell-length))
+               (error "~@<Unindexed cells ~S contains ~A trailing ind~:*~[ices~;ex~:;ices~].~:@>"
+                      (type-of points) (mod num-indices cell-length)))
+             (let ((points-table (make-hash-table :test 'equalp))
+                   (cells (make-array num-indices :element-type 'array-index)))
+               (loop for i below num-indices for j by point-length do
+                 (let ((p (map '(vector double-float)
+                               (lambda (x) (coerce x 'double-float))
+                               (subseq points j (+ j point-length)))))
+                   (setf (aref cells i) (or (gethash p points-table)
+                                            (setf (gethash p points-table)
+                                                  (hash-table-count points-table))))))
+               (let ((points (make-array (* point-length (hash-table-count points-table))
+                                         :element-type 'double-float)))
+                 (loop for p being the hash-keys of points-table using (hash-value i) do
+                   (replace points p :start1 (* point-length i)))
+                 (make-instance result-type :points points :cells cells
+                                            :point-data point-data :cell-data cell-data))))))
+        (t
+         (multiple-value-bind (num-points extra-coords) (floor (length points) point-length)
+           (unless (zerop extra-coords)
+             (error "~@<Points ~S contains ~A trailing coordinate~:P.~:@>"
+                    (type-of points) extra-coords))
+           (let ((num-indices (length cells)))
+             (unless (zerop (mod num-indices cell-length))
+               (error "~@<Cells ~S contains ~A trailing ind~:*~[ices~;ex~:;ices~].~:@>"
+                      (type-of cells) (mod num-indices cell-length)))
+             (loop for i below num-indices do
+               (when (>= (aref cells i) num-points)
+                 (error 'type-error :datum (aref cells i)
+                                    :expected-type `(integer 0 (,num-points)))))
+             (make-instance
+              result-type
+              :points (if (eq (array-element-type points) 'double-float)
+                          (copy-seq points)
+                          (map '(vector double-float)
+                               (lambda (p) (coerce p 'double-float))
+                               points))
+              :cells (coerce cells '(vector array-index))
+              :point-data point-data :cell-data cell-data))))))))
+
+;;;** Triangle meshes
+
+(defsection @mesh-triangle (:title "Triangle meshes")
+  (triangle-mesh class)
+  (make-triangle-mesh function)
+  (bounds (method () (triangle-mesh)))
+  (point-distances (method () (triangle-mesh function)))
+  (cell-distances (method () (triangle-mesh function))))
+
+(defclass triangle-mesh (unstructured-mesh) ()
+  (:documentation "Triangle mesh."))
+
 (defun make-triangle-mesh (points cells &key (point-data (make-hash-table :test 'equal))
                                           (cell-data (make-hash-table :test 'equal)))
   "Make a triangle mesh from POINTS and CELLS.
 If CELLS is NIL, indexate the unindexed triangle mesh stored in POINTS."
-  (cond
-    ((null cells)
-     (let ((num-coords (length points)))
-       (unless (zerop (mod num-coords 3))
-         (error "~@<Unindexed cells ~S contains ~A trailing coordinate~:P.~:@>"
-                (type-of points) (mod num-coords 3)))
-       (let ((num-indices (floor num-coords 3)))
-         (unless (zerop (mod num-indices 3))
-           (error "~@<Unindexed cells ~S contains ~A trailing ind~:*~[ices~;ex~:;ices~].~:@>"
-                  (type-of points) (mod num-indices 3)))
-         (let ((points-table (make-hash-table :test 'equalp))
-               (cells (make-array num-indices :element-type 'array-index)))
-           (loop for i below num-indices for j by 3 do
-             (let ((p (make-array 3 :element-type 'double-float :initial-contents
-                                  (list (coerce (aref points (+ j 0)) 'double-float)
-                                        (coerce (aref points (+ j 1)) 'double-float)
-                                        (coerce (aref points (+ j 2)) 'double-float)))))
-               (setf (aref cells i) (or (gethash p points-table)
-                                        (setf (gethash p points-table)
-                                              (hash-table-count points-table))))))
-           (let ((points (make-array (* 3 (hash-table-count points-table))
-                                     :element-type 'double-float)))
-             (loop for p being the hash-keys of points-table using (hash-value i) do
-               (replace points p :start1 (* 3 i)))
-             (make-instance 'triangle-mesh :points points :cells cells
-                                           :point-data point-data :cell-data cell-data))))))
-    (t
-     (multiple-value-bind (num-points extra-coords) (floor (length points) 3)
-       (unless (zerop extra-coords)
-         (error "~@<Points ~S contains ~A trailing coordinate~:P.~:@>"
-                (type-of points) extra-coords))
-       (let ((num-indices (length cells)))
-         (unless (zerop (mod num-indices 3))
-           (error "~@<Cells ~S contains ~A trailing ind~:*~[ices~;ex~:;ices~].~:@>"
-                  (type-of cells) (mod num-indices 3)))
-         (loop for i below num-indices do
-           (when (>= (aref cells i) num-points)
-             (error "~@<Point index ~A is out of bounds of ~A point~:P.~:@>"
-                    (aref cells i) num-points)))
-         (make-instance
-          'triangle-mesh
-          :points (if (eq (array-element-type points) 'double-float)
-                      (copy-seq points)
-                      (map '(vector double-float)
-                           (lambda (p) (coerce p 'double-float))
-                           points))
-          :cells (coerce cells '(vector array-index))
-          :point-data point-data :cell-data cell-data))))))
+  (make-homogeneous-mesh 'triangle-mesh points cells point-data cell-data))
 
 (defmethod bounds ((mesh triangle-mesh))
   "Compute the bounds of MESH."
@@ -422,3 +447,19 @@ and return its possibly signed distance to it as a DOUBLE-FLOAT."
                                              (aref points (+ i3 2))))
                    (aref distances k) (abs (the double-float (funcall object center)))))
     distances))
+
+;;;** Tetrahedral meshes
+
+(defsection @mesh-tetrahedral (:title "Tetrahedral meshes")
+  (tetrahedral-mesh class)
+  (make-tetrahedral-mesh function))
+
+(defclass tetrahedral-mesh (unstructured-mesh) ()
+  (:documentation "Tetrahedral mesh."))
+
+(defun make-tetrahedral-mesh (points cells &key (point-data (make-hash-table :test 'equal))
+                                             (cell-data (make-hash-table :test 'equal)))
+  "Make a tetrahedral mesh from POINTS and CELLS.
+If CELLS is NIL, indexate the unindexed tetrahedral mesh stored in
+POINTS."
+  (make-homogeneous-mesh 'tetrahedral-mesh points cells point-data cell-data))
