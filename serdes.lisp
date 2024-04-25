@@ -1657,6 +1657,254 @@ text (ASCII) PLY."
      (uiop:with-input-file (input input) ; Bivalent on SBCL
        (deserialize-ply input)))))
 
+;;;** Quartet
+;;;
+;;; Output format of https://github.com/crawforddoran/quartet.
+
+(declaim (ftype (function ((or stream pathname))
+                          (values mesh:tetrahedral-mesh &optional))
+                deserialize-quartet))
+(defun deserialize-quartet (input)
+  "Deserialize a tetrahedral mesh from INPUT of format Quartet."
+  (declare (optimize speed)
+           #+sbcl (sb-ext:muffle-conditions sb-ext:code-deletion-note)
+           (inline read-chars-into-until skip-chars-until))
+  (etypecase input
+    (stream
+     (ensure-character-stream input)
+     (with-standard-io-syntax
+       (let ((buffer (make-string 128))
+             (unreadp nil)
+             (line 1)
+             (eol-char nil)
+             (crlfp nil)
+             (at-eol-p nil)
+             (in-comment-p nil)
+             (num-points 0)
+             (num-cells 0)
+             ;; These for CL:READ-FROM-STRING.
+             (*readtable* (copy-readtable))
+             (*read-default-float-format* 'double-float)
+             (*print-readably* nil)
+             (*read-eval* nil))
+         (declare (dynamic-extent buffer)
+                  (fixnum line num-points num-cells))
+         (labels ((input-name ()
+                    (or (ignore-errors (namestring input)) input))
+                  (buffer= (string buffer-end)
+                    (string= string buffer :end2 buffer-end))
+                  (nbuffer-string (buffer-end)
+                    (make-array buffer-end :element-type 'character :displaced-to buffer))
+                  (unread (char)
+                    (when unreadp
+                      (error "~@<Unreading ~S while ~S is in buffer at line ~A of ~S.~:@>"
+                             char (char buffer 0) line (input-name)))
+                    (setf (char buffer 0) char unreadp t)
+                    nil)
+                  (raw-eol-p (char)
+                    (case char
+                      (#.(remove-duplicates '(#\Return #\Linefeed #\Newline)) t)
+                      (t nil)))
+                  ;; Considers EOL-CHAR, and when CR, consumes next character.
+                  (%eolp (char)
+                    (cond ((not (raw-eol-p char)) nil)
+                          ((null eol-char) t)
+                          ((eql char eol-char)
+                           (when crlfp
+                             (unless (eql (read-char input nil) #\Linefeed)
+                               (error "~@<Missing LF in CRLF newline at line ~A of ~S.~:@>"
+                                      line (input-name))))
+                           t)
+                          (t (error "~@<Inconsistent newline ~A at line ~A of ~S.~:@>"
+                                    (eol-name char) line (input-name)))))
+                  ;; %INLINE-WHITESPACE-P and %WHITESPACEP are meant to
+                  ;; be called in a streaming mode, i.e., from
+                  ;; READ-CHARS-INTO-UNTIL or SKIP-CHARS-UNTIL.
+                  ;;
+                  ;; IN-COMMENT-P could be closed over here, but making
+                  ;; this an anonymous function increases consing.
+                  (%inline-whitespace-p (char)
+                    (cond ((or (eql char #\Space) (eql char #\Tab)) t)
+                          ((%eolp char) (setf in-comment-p nil) nil)
+                          (in-comment-p t)
+                          ((eql char #\#) (setf in-comment-p t) t)
+                          (t nil)))
+                  ;; %WHITESPACEP is an inlined %INLINE-WHITESPACE-P,
+                  ;; adjusted to accept newlines, to be more efficient.
+                  ;; It also increments LINE.
+                  ;; Normally %INLINE-WHITESPACE-P is followed by calls
+                  ;; to %WHITESPACEP, so the line cannot be incremented
+                  ;; there.
+                  ;; IN-COMMENT-P cannot be closed over here, because this
+                  ;; function is invoked just once in PARSE.
+                  (%whitespacep (char)
+                    (cond ((or (eql char #\Space) (eql char #\Tab)) t)
+                          ((%eolp char) (incf line) (setf in-comment-p nil) t)
+                          (in-comment-p t)
+                          ((eql char #\#) (setf in-comment-p t) t)
+                          (t nil)))
+                  ;; Set EOL-CHAR and return non-NIL if CHAR is CR and the
+                  ;; next char is not whitespace.
+                  ;; If UNREAD is non-NIL, unread the next char if necessary.
+                  ;; If UNREAD is NIL, return it instead.
+                  (eol/not-whitespace-p (char &key (unread t))
+                    (setf eol-char char)
+                    (if (not (eql eol-char #\Return)) nil
+                        (let ((char (read-char input nil)))
+                          (cond
+                            ((null char) nil)
+                            ((eql char #\Linefeed) (setf crlfp t) nil)
+                            ((%whitespacep char) nil)
+                            (unread (unread char) t)
+                            (t char)))))
+                  ;; Advances only in line.
+                  (parse (pred &optional what)
+                    (let ((pos nil)
+                          (next-char nil))
+                      (cond
+                        (at-eol-p (setf pos 0))
+                        (t
+                         (multiple-value-setq (pos next-char)
+                           (read-chars-into-until
+                            #'%whitespacep buffer input
+                            :eof-error nil
+                            :start (if unreadp 1 0)
+                            :skip-leading (if unreadp nil #'%inline-whitespace-p)))
+                         (when unreadp
+                           (setf unreadp nil)
+                           (when (null pos)
+                             (setf pos 1)))
+                         (setf next-char (cond ((not (null eol-char))
+                                                (when (eql next-char eol-char)
+                                                  (setf at-eol-p t)
+                                                  (decf line))
+                                                nil)
+                                               ;; EOL immediately following data.
+                                               ((raw-eol-p next-char)
+                                                (setf at-eol-p t)
+                                                (decf line)
+                                                (eol/not-whitespace-p next-char :unread nil))
+                                               (t nil)))))
+                      (cond ((null pos)
+                             (error "~@<Expected ~A at end of file ~S.~:@>"
+                                    (etypecase pred
+                                      (string (or what (prin1-to-string pred)))
+                                      (function what))
+                                    (input-name)))
+                            ((zerop pos)
+                             (error "~@<Expected ~A at end of line ~A in ~S.~:@>"
+                                    (etypecase pred
+                                      (string (or what (prin1-to-string pred)))
+                                      (function what))
+                                    line (input-name)))
+                            ((>= pos (length buffer))
+                             (error "~@<Word ~S is too long for the internal buffer ~
+                                        at line ~A of ~S.~:@>"
+                                    (concatenate 'string (nbuffer-string 32) "...")
+                                    line (input-name))))
+                      (locally (declare #+sbcl (sb-ext:muffle-conditions sb-ext:compiler-note))
+                        (prog1 (etypecase pred
+                                 (string
+                                  (unless (buffer= pred pos)
+                                    (error "~@<Expected ~A, got ~S at line ~A of ~S.~:@>"
+                                           (or what (prin1-to-string pred))
+                                           (nbuffer-string pos) line (input-name)))
+                                  t)
+                                 (function
+                                  (let ((result (funcall pred pos)))
+                                    (when (null result)
+                                      (error "~@<Expected ~A, got ~S at line ~A of ~S.~:@>"
+                                             what (nbuffer-string pos) line (input-name)))
+                                    result)))
+                          (unless (null next-char)
+                            (unread next-char))))))
+                  (skip-to-eol ()
+                    ;; Comments end at EOL, so they are definitely done after this.
+                    (setf in-comment-p nil)
+                    (cond
+                      (at-eol-p (setf at-eol-p nil))
+                      ;; Trailing data or comments in line.
+                      ((null (skip-chars-until (lambda (char)
+                                                 (cond ((%eolp char)
+                                                        (when (null eol-char)
+                                                          (eol/not-whitespace-p char))
+                                                        t)
+                                                       (t nil)))
+                                               input :eof-error nil))
+                       (return-from skip-to-eol nil)))
+                    (incf line))
+                  ;; Skip trailing data, blank lines and comment lines.
+                  (skip-trailing ()
+                    (skip-to-eol)
+                    (when unreadp
+                      (return-from skip-trailing (char buffer 0)))
+                    (skip-chars-until (lambda (char)
+                                        (cond ((%whitespacep char) nil)
+                                              (t (unread char) t)))
+                                      input :eof-error nil))
+                  ;; Named TALLY so no need to shadow CL:COUNT.
+                  (tally (&optional (what "count"))
+                    (parse (lambda (pos) (ignore-errors (parse-integer buffer :end pos)))
+                           what))
+                  ;; Could also be named REAL, since complex types are not
+                  ;; relevant here, but “expected scalar at…” sounds better.
+                  (scalar ()
+                    (parse
+                     (lambda (pos)
+                       (locally (declare #+sbcl (sb-ext:muffle-conditions sb-ext:compiler-note))
+                         (ignore-errors
+                          ;; TODO: Remove when Clasp bug fixed.
+                          #+clasp (coerce (read-from-string buffer nil nil :end pos) 'double-float)
+                          #-clasp (float (read-from-string buffer nil nil :end pos) 1d0))))
+                     "scalar"))
+                  (index ()
+                    (let ((index (parse
+                                  (lambda (pos)
+                                    (ignore-errors (parse-integer buffer :end pos)))
+                                  "index")))
+                      ;; Leave NULL in the declaration lest SBCL complain incorrectly.
+                      (declare ((or null fixnum) index))
+                      (when (or (minusp index) (>= index num-points))
+                        (error "~@<Point index ~A is out of bounds ~
+                                   of ~A point~:P at line ~A of ~S.~:@>"
+                               index num-points line (input-name)))
+                      index)))
+           (declare (inline raw-eol-p %inline-whitespace-p %whitespacep
+                            parse skip-to-eol skip-trailing))
+           ;; Skip blank and comment lines (extension to format output
+           ;; by Quartet).
+           (loop until (or unreadp (null (skip-chars-until
+                                          (lambda (char)
+                                            (cond ((not (%whitespacep char))
+                                                   (unread char) t)
+                                                  ((raw-eol-p char)
+                                                   (when (null eol-char)
+                                                     (eol/not-whitespace-p char))
+                                                   nil)
+                                                  (t nil)))
+                                          input :eof-error nil))))
+           (parse "tet")
+           (setf num-points (tally "point count")
+                 num-cells (tally "cell count"))
+           (skip-trailing)
+           (let ((points (make-array (* 3 num-points) :element-type 'double-float))
+                 (cells (make-array (* 4 num-cells) :element-type 'array-index)))
+             (loop with j fixnum = 0 repeat num-points do
+               (setf (aref points j) (scalar)) (incf j)
+               (setf (aref points j) (scalar)) (incf j)
+               (setf (aref points j) (scalar)) (incf j)
+               (skip-trailing))
+             (loop with i fixnum = 0 repeat num-cells do
+               (setf (aref cells i) (index)) (incf i)
+               (setf (aref cells i) (index)) (incf i)
+               (setf (aref cells i) (index)) (incf i)
+               (setf (aref cells i) (index)) (incf i)
+               (skip-trailing))
+             (make-instance 'mesh:tetrahedral-mesh :points points :cells cells))))))
+    (pathname
+     (uiop:with-input-file (input input :element-type 'character)
+       (deserialize-quartet input)))))
+
 ;;;** STL
 
 ;;; Some resources describing the format, which is loosely defined:
@@ -2352,19 +2600,19 @@ text (ASCII) VTK."
            "CELLS " (1+ num-cells) #\Space (length cells) #\Linefeed
            "OFFSETS vtktypeint64" #\Linefeed)
           (loop for offset by 3 below (length cells) do
-            (format-chars output offset #\Linefeed))
-          (format-chars
+            (format-octets output offset #\Linefeed))
+          (format-octets
            output
            (length cells) #\Linefeed
            "CONNECTIVITY vtktypeint64" #\Linefeed
            (:sequence cells :columns 3)
            "CELL_TYPES " num-cells #\Linefeed)
           (loop repeat num-cells do
-            (format-chars output #\5 #\Linefeed))
+            (format-octets output #\5 #\Linefeed))
           (flet ((print-field-data (data element-header num-elements)
                    (let ((data-count (hash-table-count data)))
                      (when (plusp data-count)
-                       (format-chars
+                       (format-octets
                         output
                         (:string element-header) #\Space num-elements #\Linefeed
                         "FIELD FieldData " data-count #\Linefeed)
@@ -2382,7 +2630,7 @@ text (ASCII) VTK."
                          (assert (vectorp data))
                          (assert (<= (length data) num-elements))
                          (format t "~S~%" name)
-                         (format-chars
+                         (format-octets
                           output
                           (:string name) " 1 " (length data) #\Space
                           (:string (lisp-to-vtk-type (array-element-type data))) #\Linefeed
@@ -2533,7 +2781,7 @@ below:
 
 (declaim (ftype (function ((or stream pathname)
                            &key (:format (or null keyword)))
-                          (values mesh:triangle-mesh &optional))
+                          (values mesh:unstructured-mesh &optional))
                 deserialize))
 (defun deserialize (input &key format)
   "Deserialize a triangle mesh from INPUT.
@@ -2544,6 +2792,7 @@ extension, or one of the possibilities listed below:
 - OBJ (extension \".obj\"): :OBJ
 - OFF (extension \".off\"): :OFF
 - PLY (extension \".ply\"): :PLY
+- Quartet (extension \".tet\"): :QUARTET
 - STL (extension \".stl\"): :STL"
   (let ((format (or format
                     ;; Cannot check for CL:FILE-STREAM type because
@@ -2554,6 +2803,7 @@ extension, or one of the possibilities listed below:
                                (cond ((equal ext "obj") :obj)
                                      ((equal ext "off") :off)
                                      ((equal ext "ply") :ply)
+                                     ((equal ext "tet") :quartet)
                                      ((equal ext "stl") :stl)
                                      (t (error "~@<Extension of mesh ~S is unrecognized.~:@>"
                                                (namestring input))))))))))
@@ -2561,6 +2811,7 @@ extension, or one of the possibilities listed below:
       (:obj (deserialize-obj input))
       (:off (deserialize-off input))
       (:ply (deserialize-ply input))
+      (:quartet (deserialize-quartet input))
       (:stl (deserialize-stl input))
       (t (error "~@<Mesh format ~S is unsupported.~:@>" format)))))
 
@@ -2705,3 +2956,6 @@ extension, or one of the possibilities listed below:
     (deserialize #p"/tmp/Armadillo.stl"))
 
   nil)
+
+#+(or)
+(deserialize #P"/home/paul/polymtl/external/quartet/out.tet")
