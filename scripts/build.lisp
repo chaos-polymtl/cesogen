@@ -1,18 +1,20 @@
 ;;;; build.lisp — Build Cesogen CLI
 ;;;;
-;;;; SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+;;;; SPDX-FileCopyrightText: Copyright (c) 2023-2024 Paul A. Patience <paul@apatience.com>
 ;;;; SPDX-License-Identifier: MIT
 
 ;;; Usage:
 ;;;
-;;;   sbcl --script scripts/build.lisp [--static]
+;;;   sbcl --script scripts/build.lisp [--static|--gui]
 ;;;
-;;; This script invokes ASDF:MAKE with either cesogen/cli, or
-;;; cesogen/cli-static if --static is provided.
+;;; This script invokes ASDF:MAKE with cesogen/cli if no options are
+;;; provided, or cesogen/cli-static if --static is provided, or
+;;; cesogen/gui if --gui is provided.
 ;;;
-;;; Dependencies: those of cesogen/cli, and asdf-release-ops and an SBCL
-;;; built with :SB-LINKABLE-RUNTIME and :SB-PRELINK-LINKAGE-TABLE (see
-;;; the asdf-release-ops project for a description of this) for
+;;; Dependencies: those of cesogen/cli or cesogen/gui for those systems,
+;;; or those of cesogen/cli and asdf-release-ops and an SBCL built with
+;;; :SB-LINKABLE-RUNTIME and :SB-PRELINK-LINKAGE-TABLE (see the
+;;; asdf-release-ops project for a description of this) for
 ;;; cesogen/cli-static.
 
 (require "asdf")
@@ -26,4 +28,6 @@
         ((equal args '("--static"))
          (asdf:load-system "asdf-release-ops")
          (asdf:make "cesogen/cli-static"))
-        (t (format *error-output* "Usage: sbcl --script scripts/build.lisp [--static]~%"))))
+        ((equal args '("--gui"))
+         (asdf:make "cesogen/gui"))
+        (t (format *error-output* "Usage: sbcl --script scripts/build.lisp [--static|--gui]~%"))))

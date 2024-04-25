@@ -1,6 +1,6 @@
 ;;;; cesogen.asd — ASDF system definition for Cesogen
 ;;;;
-;;;; SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+;;;; SPDX-FileCopyrightText: Copyright (c) 2023-2024 Paul A. Patience <paul@apatience.com>
 ;;;; SPDX-License-Identifier: MIT
 
 ;;;* Principal systems
@@ -36,6 +36,21 @@
   :build-pathname "cesogen"
   :entry-point "cesogen/cli::entry-point"
   :depends-on ("cesogen/cesogen-cli"))
+
+(defsystem "cesogen/gui"
+  :description "Graphical user interface for Cesogen."
+  :author "Paul A. Patience"
+  :mailto "paul@apatience.com"
+  :license "MIT (Expat)"
+  :build-operation "program-op"
+  :build-pathname "cesogen-gui"
+  :entry-point "cesogen/gui::entry-point"
+  :depends-on ("cesogen/cesogen-gui"))
+
+(register-system-packages "alloy" '(#:org.shirakumo.alloy))
+(register-system-packages "alloy-glfw" '(#:org.shirakumo.alloy.renderers.glfw))
+(register-system-packages "alloy-windowing" '(#:org.shirakumo.alloy.windowing))
+(register-system-packages "bordeaux-threads" '(#:bt2))
 
 (defsystem "cesogen/test"
   :description "Test suite for Cesogen."

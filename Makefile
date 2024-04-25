@@ -1,16 +1,21 @@
 # * Makefile — Recipes for building Cesogen
 #
-# SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+# SPDX-FileCopyrightText: Copyright (c) 2023-2024 Paul A. Patience <paul@apatience.com>
 # SPDX-License-Identifier: MIT
 
 DYNSIZE=16384
 
-all: cesogen
+all: cesogen cesogen-gui
 
 # Phony to delegate to ASDF the detection of modifications.
 .PHONY: cesogen
 cesogen:
 	sbcl --dynamic-space-size ${DYNSIZE} --script scripts/build.lisp
+
+# Phony to delegate to ASDF the detection of modifications.
+.PHONY: cesogen-gui
+cesogen-gui:
+	sbcl --dynamic-space-size ${DYNSIZE} --script scripts/build.lisp --gui
 
 container-musl:
 	podman build -f Containerfile.musl --build-arg DYNSIZE=${DYNSIZE} --target artifact -o . .
