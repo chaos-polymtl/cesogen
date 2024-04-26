@@ -38,6 +38,11 @@ See @CESOGEN-CONTOUR.")
   `(locally (declare #+sbcl (sb-ext:muffle-conditions sb-ext:compiler-note))
      ,@body))
 
+(defun timestamp ()
+  (multiple-value-bind (second minute hour)
+      (decode-universal-time (get-universal-time))
+    (format nil "~A:~2,,,'0@A:~2,,,'0@A" hour minute second)))
+
 ;;; Increments the fill pointer by EXTENSION, adjusting the vector if
 ;;; necessary.
 (defun extend-vector (vector extension)
@@ -50,7 +55,27 @@ See @CESOGEN-CONTOUR.")
            (let ((new-length (min (max (floor (* 3/2 total-size))
                                        new-fill-pointer)
                                   array-dimension-limit)))
-             (adjust-array vector new-length :fill-pointer new-fill-pointer))))))
+             (flet (#+(or) (type-of* (vector)
+                      (format nil "~A (VECTOR ~A ~A)"
+                              (timestamp)
+                              (let ((type (array-element-type vector)))
+                                (cond ((a:type= type '(unsigned-byte 32)) "U32")
+                                      ((a:type= type 'double-float) "F64")
+                                      (t (error "Unsupported type ~A." type))))
+                              (array-total-size vector)))
+                      #+(or) (kib (vector)
+                      (/ (* (let ((type (array-element-type vector)))
+                              (cond ((a:type= type '(unsigned-byte 32)) 4)
+                                    ((a:type= type 'double-float) 8)
+                                    (t (error "Unsupported type ~A." type))))
+                            (array-total-size vector))
+                         1024)))
+               #+(or)
+               (format t "~A (~,3F KiB) -> " (type-of* vector) (float (kib vector) 1d0))
+               (let ((result (adjust-array vector new-length :fill-pointer new-fill-pointer)))
+                 #+(or)
+                 (format t "~A (~,3F KiB)~%" (type-of* result) (float (kib result) 1d0))
+                 result)))))))
 
 ;;; The vector helpers are from proximity.lisp.
 
@@ -274,6 +299,8 @@ the 3D case)."
     (declare ((simple-array double-float (3)) origin spacing)
              ((simple-array array-length (3)) dimensions))
     (when (functionp field)
+      #+(or)
+      (format t "~A Precomputing field with grid dimensions ~A~%" (timestamp) dimensions)
       (locally (declare (optimize speed))
         (let ((point (make-array 3 :element-type 'double-float))
               (i 0))
@@ -289,6 +316,8 @@ the 3D case)."
                 (incf (aref point 0) (aref spacing 0)))
               (incf (aref point 1) (aref spacing 1)))
             (incf (aref point 2) (aref spacing 2))))))
+    #+(or)
+    (format t "~A Closing values with grid dimensions ~A~%" (timestamp) dimensions)
     (let* ((nc (+ 2 (aref dimensions 0)))
            (nr (+ 2 (aref dimensions 1)))
            (ns (+ 2 (aref dimensions 2)))
@@ -322,7 +351,10 @@ the 3D case)."
                               :dimensions (make-array 3 :element-type 'array-length
                                                         :initial-contents (list nc nr ns)))
                              0d0)
-           (mesh:make-triangle-mesh points cells)))
+           (let ((mesh (mesh:make-triangle-mesh points cells)))
+             #+(or)
+             (format t "~A Done contour with ~A~%" (timestamp) mesh)
+             mesh)))
         (:mt
          (multiple-value-bind (points cells)
              (polygonize closed-values
@@ -1666,6 +1698,8 @@ Indexed by `(+ (* case 16) + triangle)`.")
                  (1 (+ (logande2-int q-sol #x11) (logande2-int q-sol #x22)))
                  (2 (+ (logande2-int q-sol #x18) (logande2-int q-sol #x24))))))
       (declare (inline logande2-int gvi (setf gvi) evi (setf evi) cegvi))
+      #+(or)
+      (format t "~A Starting TMC with field ~A~%" (timestamp) (type-of field))
       ;; To be perfectly clear, I wrote DO-GRID-CUBES as part of my
       ;; unreleased ISORFGEN/GRID package, and adjusted it to depend on
       ;; no other functions for use in CESOGEN/CONTOUR, way before
