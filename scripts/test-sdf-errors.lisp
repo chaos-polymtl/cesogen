@@ -342,7 +342,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                                   (f:intersection
                                    (f:scale #'f:sphere #(4 4 4))
                                    (f:scale #'f:gyroid #(4 4 4)))
-                                  :n 20)))
+                                  :n 30)))
 #+(or)
 (tabular:serialize *dsv-client* *serialize-roundtrip-results* *standard-output*
                    :columns '(l2-points max-points l2-cells max-cells)
@@ -773,6 +773,144 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 (defvar *bunny-sphere* (f:translate (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0)))
 (defvar *bunny-gyroid* (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100)))
 (defvar *bunny-p-surface* (f:scale (f:dilate #'f:p-surface 0.3d0) #(25 25 25)))
+
+;;;* Example figures
+
+#+(or)
+(asdf:load-system "serapeum")
+#+(or)
+(dolist (tpms-kind '(:gyroid
+                     :d-surface
+                     :p-surface
+                     :iwp-surface
+                     :neovius
+                     :cy-surface
+                     :lidinoid
+                     :octo-surface
+                     :frd-surface))
+  (let ((camera-position #(7.5d0 5.5d0 4.5d0))
+        (isovalue (case tpms-kind
+                    ((:iwp-surface :lidinoid :frd-surface) 0.65d0)
+                    (:octo-surface 0.1d0)
+                    (t 0.35d0)))
+        (grid #(0 0 0 2 2 2))
+        (dimensions (case tpms-kind
+                      ((:iwp-surface :neovius :cy-surface :lidinoid :frd-surface)
+                       #(85 85 85))
+                      (t #(60 60 60))))
+        (tpms-name (serapeum:drop-suffix "-surface"
+                                         (string-downcase (string tpms-kind))))
+        (tpms-fun (find-symbol (symbol-name tpms-kind) '#:cesogen/fields))
+        (*default-pathname-defaults* (asdf:system-relative-pathname
+                                      "cesogen" "papers/cesogen/fig/showcase/")))
+    (ensure-directories-exist *default-pathname-defaults*)
+    (let ((pathname (uiop:merge-pathnames* (format nil "endo-~A.ply" tpms-name))))
+      (serdes:serialize (contour:contour (mesh:make-uniform-mesh grid :dimensions dimensions)
+                                         (f:dilate tpms-fun isovalue))
+                        pathname)
+      (f3d:render pathname
+                  :output (ensure-pathname-type pathname "png")
+                  :show-background nil
+                  :up-direction :+z
+                  :window-resolution #(800 800)
+                  :camera (list :position camera-position)
+                  :enable-ambient-occlusion t
+                  :enable-tone-mapping t))
+    (let ((pathname (uiop:merge-pathnames* (format nil "shell-~A.ply" tpms-name))))
+      (serdes:serialize (contour:contour (mesh:make-uniform-mesh grid :dimensions dimensions)
+                                         (f:shell tpms-fun (* 2 isovalue)))
+                        pathname)
+      (f3d:render pathname
+                  :output (ensure-pathname-type pathname "png")
+                  :show-background nil
+                  :up-direction :+z
+                  :window-resolution #(800 800)
+                  :camera (list :position camera-position)
+                  :enable-ambient-occlusion t
+                  :enable-tone-mapping t))))
+
+#+(or)
+(progn
+  (cesogen/examples:download-armadillo)
+  (let* ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "papers/cesogen/fig/"))
+         (bounds (cesogen/mesh:bounds (cesogen/examples:armadillo)))
+         (model (cesogen/examples:armadillo-function))
+         (tpms #'cesogen/fields:octo-surface)
+         (spacing #(2 2 2))
+         (scaling #(15 15 15))
+         (grid (mesh:make-uniform-mesh bounds :spacing spacing)))
+    (ensure-directories-exist *default-pathname-defaults*)
+    (let ((pathname (uiop:merge-pathnames* "octo-armadillo.ply")))
+      (serdes:serialize (contour:contour grid (f:intersection (f:scale tpms scaling) model))
+                        pathname)
+      (f3d:render pathname
+                  :output (ensure-pathname-type pathname "png")
+                  :show-background nil
+                  :window-resolution #(800 800)
+                  :camera (list :position #(-200d0 100d0 -400d0))
+                  :enable-ambient-occlusion t
+                  :enable-tone-mapping t))
+    #+(or)
+    (let ((pathname (uiop:merge-pathnames* "octo-for-armadillo.ply")))
+      (serdes:serialize (contour:contour grid (f:scale tpms scaling))
+                        pathname)
+      (f3d:render pathname
+                  :output (ensure-pathname-type pathname "png")
+                  :show-background nil
+                  :window-resolution #(800 800)
+                  :camera (list :position #(-200d0 100d0 -400d0))
+                  :enable-ambient-occlusion t
+                  :enable-tone-mapping t))
+    (f3d:render (cesogen/examples:download-armadillo)
+                :output (uiop:merge-pathnames* "armadillo.png")
+                :show-background nil
+                :window-resolution #(800 800)
+                :camera (list :position #(-200d0 100d0 -400d0))
+                :enable-ambient-occlusion t
+                :enable-tone-mapping t)))
+
+#+(or)
+(progn
+  (cesogen/examples:download-bunny)
+  (let* ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "papers/cesogen/fig/"))
+         (bounds (cesogen/mesh:bounds (cesogen/examples:bunny)))
+         (model (cesogen/examples:bunny-function))
+         (tpms #'cesogen/fields:neovius)
+         (spacing #(2 2 2))
+         (scaling #(15 15 15))
+         (grid (mesh:make-uniform-mesh bounds :spacing spacing)))
+    (ensure-directories-exist *default-pathname-defaults*)
+    (let ((pathname (uiop:merge-pathnames* "neovius-bunny.ply")))
+      (serdes:serialize (contour:contour grid (f:intersection (f:scale tpms scaling) model))
+                        pathname)
+      (f3d:render pathname
+                  :output (ensure-pathname-type pathname "png")
+                  :show-background nil
+                  :up-direction :+z
+                  :window-resolution #(800 800)
+                  :camera (list :position #(-200d0 -500d0 300d0))
+                  :enable-ambient-occlusion t
+                  :enable-tone-mapping t))
+    #+(or)
+    (let ((pathname (uiop:merge-pathnames* "neovius-for-bunny.ply")))
+      (serdes:serialize (contour:contour grid (f:scale tpms scaling))
+                        pathname)
+      (f3d:render pathname
+                  :output (ensure-pathname-type pathname "png")
+                  :show-background nil
+                  :up-direction :+z
+                  :window-resolution #(800 800)
+                  :camera (list :position #(-200d0 -500d0 300d0))
+                  :enable-ambient-occlusion t
+                  :enable-tone-mapping t))
+    (f3d:render (cesogen/examples:download-bunny)
+                :output (uiop:merge-pathnames* "bunny.png")
+                :show-background nil
+                :up-direction :+z
+                :window-resolution #(800 800)
+                :camera (list :position #(-200d0 -500d0 300d0))
+                :enable-ambient-occlusion t
+                :enable-tone-mapping t)))
 
 ;;;* Results
 

@@ -2588,7 +2588,8 @@ text (ASCII) VTK."
        (declare ((simple-array double-float (*)) points)
                 ((simple-array array-index (*)) cells))
        (ecase format
-         (:binary
+         ;; FIXME!!!!!
+         #+(or) (:binary
           (ensure-binary-stream output)
           (format-octets
            output
@@ -2629,7 +2630,7 @@ text (ASCII) VTK."
                          (assert (stringp name))
                          (assert (vectorp data))
                          (assert (<= (length data) num-elements))
-                         (format t "~S~%" name)
+                         ;; (format t "~S~%" name) ; WHAT IS THIS??
                          (format-octets
                           output
                           (:string name) " 1 " (length data) #\Space

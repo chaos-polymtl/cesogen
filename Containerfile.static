@@ -1,16 +1,16 @@
 #* Containerfile.static — Instructions for building Cesogen statically linked
 #
-# SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+# SPDX-FileCopyrightText: Copyright (c) 2023-2024 Paul A. Patience <paul@apatience.com>
 # SPDX-License-Identifier: MIT
 
-# Do not need core compression since we build a new SBCL with it.
-FROM docker.io/clfoundation/sbcl:alpine3.15 AS build
+ARG ALPINE_VERSION=3.19
 
-# Git for SBCL and MGL-PAX, curl for fetching dependencies.
-RUN apk add --no-cache curl gcc git linux-headers make musl-dev zlib-dev zlib-static
+FROM docker.io/alpine:$ALPINE_VERSION AS build
+
+RUN apk add --no-cache curl gcc git linux-headers make musl-dev sbcl zstd-dev zstd-static
 
 WORKDIR /usr/local/src
-RUN git clone --depth 1 --branch static-executable-v2-2.2.0 https://github.com/daewok/sbcl.git
+RUN git clone --depth 1 --branch static-executable-v2-2.4.5 https://git.sr.ht/~paulapatience/sbcl
 
 WORKDIR /usr/local/src/sbcl
 # Could not find a way to make --dynamic-space-size keep when building
@@ -39,6 +39,7 @@ RUN for system in $(awk '{print $2}' qlfile | \
                     sed 's/^slime-swank/swank/'); do \
         sbcl --noinform --non-interactive \
              --eval '(require "asdf")' \
+             --eval '(setf asdf:*compile-file-failure-behaviour* :warn)' \
              --eval "(asdf:load-system \"$system\")" \
         || exit 1; \
     done

@@ -1,5 +1,5 @@
 git asdf https://gitlab.common-lisp.net/asdf/asdf.git :tag 3.3.6
-git asdf-release-ops https://github.com/daewok/asdf-release-ops.git :tag v0.1.0
+git asdf-release-ops https://git.sr.ht/~paulapatience/asdf-release-ops :branch latest-sbcl
 git lisp-invocation https://github.com/fare/lisp-invocation.git :ref ebf543ca17422dfbb51609f5b6d35a98c5f07449
 git 3bmd https://github.com/3b/3bmd :ref 4e08d82d7c8fb1b8fc708c87f4d9d13a1ab490cb
 git alexandria https://gitlab.common-lisp.net/alexandria/alexandria.git :tag v1.4

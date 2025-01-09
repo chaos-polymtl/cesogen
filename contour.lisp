@@ -323,6 +323,7 @@ the 3D case)."
            (ns (+ 2 (aref dimensions 2)))
            (closed-values               ; with closed ends
              (make-array (* nc nr ns) :element-type 'double-float
+                         ;; :initial-element (* 1d3 (reduce #'max values)) ; to deal with overflows??
                                       :initial-element most-positive-double-float)))
       (locally (declare (optimize speed))
         (loop with i fixnum = (+ 1 nc (the fixnum (* nc nr)))

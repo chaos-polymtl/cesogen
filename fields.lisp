@@ -57,7 +57,8 @@ If V is not a symbol, or if its element type cannot be determined,
 return NIL."
     (unless (symbolp v)
       (return-from vector-element-type nil))
-    (let ((type (introspect-environment:variable-type v env)))
+    (let ((type #+clasp nil
+                #-clasp (introspect-environment:variable-type v env)))
       (when (or (null type) (eq type t))
         (return-from vector-element-type nil))
       (assert (subtypep type 'vector))

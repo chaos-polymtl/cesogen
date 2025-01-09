@@ -71,34 +71,21 @@
             (ltk:value (scale parameter)) default-value))))
 
 (defun generate (kind isovalue scale spacing)
-  (cesogen:serialize
-   (cesogen:contour
-    ;; XXX: For some reason, running it directly in the lambda is super slow.
-    ;; Oh, I guess because it has to recompile the function each time.
-    (cesogen:make-uniform-mesh #(-1 -1 -1 1 1 1) :spacing (make-array 3 :initial-element spacing))
-    (if (uiop:string-prefix-p "SHELL-" (symbol-name kind))
-        (cesogen:make-sdf (cesogen:scale
-                           (cesogen:shell
-                            (cesogen:identity (fdefinition (intern (subseq (symbol-name kind) 6) '#:cesogen)))
-                            (* 2 (abs isovalue)))
-                           (make-array 3 :initial-element scale)))
-        (cesogen:make-sdf (cesogen:scale
-                           (cesogen:dilate
-                            (cesogen:identity (fdefinition (intern (symbol-name kind) '#:cesogen)))
-                            isovalue)
-                           (make-array 3 :initial-element scale)))))
-   #P"/tmp/out.ply")
-  (multiple-value-bind (out err code)
-      (uiop:run-program (list "xdotool" "search" "--name" "f3d" "key" "Up")
-                        :ignore-error-status t )
-    (declare (ignore out err))
-    (unless (zerop code)
-      (uiop:launch-program (list "f3d" "/tmp/out.ply"))
-      (loop repeat 10
-            until (zerop (nth-value 2 (uiop:run-program
-                                       (list "xdotool" "search" "--name" "f3d" "key" "Up")
-                                       :ignore-error-status t)))
-            do (sleep 1/6)))))
+  (cesogen:contour
+   ;; XXX: For some reason, running it directly in the lambda is super slow.
+   ;; Oh, I guess because it has to recompile the function each time.
+   (cesogen:make-uniform-mesh #(-1 -1 -1 1 1 1) :spacing (make-array 3 :initial-element spacing))
+   (if (uiop:string-prefix-p "SHELL-" (symbol-name kind))
+       (cesogen:make-sdf (cesogen:scale
+                          (cesogen:shell
+                           (cesogen:identity (fdefinition (intern (subseq (symbol-name kind) 6) '#:cesogen)))
+                           (* 2 (abs isovalue)))
+                          (make-array 3 :initial-element scale)))
+       (cesogen:make-sdf (cesogen:scale
+                          (cesogen:dilate
+                           (cesogen:identity (fdefinition (intern (symbol-name kind) '#:cesogen)))
+                           isovalue)
+                          (make-array 3 :initial-element scale))))))
 
 ;; FIXME Shared isovalue can be negative, but then the positive-only
 ;; ones need to stay positive.
@@ -354,70 +341,92 @@
                                  :range (cons (log 1f-2) (log 10f0))
                                  :notifier (notifier generator)))
          (spacing (alloy:represent (spacing generator) 'parameter
-                   :label-prefix "Spacing"
-                   :label-value-transform #'exp
-                   :range (cons (log 1f-2) (log 1f0))
-                   :notifier (notifier generator)))
+                                   :label-prefix "Spacing"
+                                   :label-value-transform #'exp
+                                   :range (cons (log 1f-2) (log 1f0))
+                                   :notifier (notifier generator)))
+
+         (solid-fraction (make-instance 'alloy:label* :value "Solid fraction: N/A"))
 
          ;; TODO: Centered, so it moves when multiline error.
          (error-label (make-instance 'alloy:label* :value "Error: none" :ideal-size (alloy:size 50 50)))
 
          (button (alloy:represent "Generate" 'alloy:button)))
-    (alloy:enter (make-instance 'alloy:label* :value "Kind:") layout)
-    (alloy:enter combo layout)
-    (alloy:enter isovalue layout)
-    (alloy:enter scale layout)
-    (alloy:enter spacing layout)
-    (alloy:enter button layout)
-    (alloy:enter error-label layout)
+    (flet ((generate* (kind isovalue scale spacing)
+             (handler-case
+                 (let ((mesh (generate kind isovalue scale spacing)))
+                   (setf (alloy:value solid-fraction) (format nil "Solid fraction: ~A"
+                                                              (float (/ (cesogen:volume mesh) 8) 1f0))
+                         (alloy:value error-label) "Error: none")
+                   (cesogen:serialize mesh #P"/tmp/out.ply")
+                   (multiple-value-bind (out err code)
+                       (uiop:run-program (list "xdotool" "search" "--name" "f3d" "key" "Up")
+                                         :ignore-error-status t )
+                     (declare (ignore out err))
+                     (unless (zerop code)
+                       (uiop:launch-program (list "f3d" "/tmp/out.ply"))
+                       (loop repeat 10
+                             until (zerop (nth-value 2 (uiop:run-program
+                                                        (list "xdotool" "search" "--name" "f3d" "key" "Up")
+                                                        :ignore-error-status t)))
+                             do (sleep 1/6)))))
+               ;; TODO: Allow copying (see alloy:copy-event).
+               (error (e)
+                 (setf (alloy:value solid-fraction) "Solid fraction: N/A"
+                       (alloy:value error-label) (format nil "Error: ~A" e))))))
 
-    (alloy:enter combo focus)
-    (alloy:enter isovalue focus)
-    (alloy:enter scale focus)
-    (alloy:enter spacing focus)
-    (alloy:enter button focus)
+      (alloy:enter (make-instance 'alloy:label* :value "Kind:") layout)
+      (alloy:enter combo layout)
+      (alloy:enter isovalue layout)
+      (alloy:enter scale layout)
+      (alloy:enter spacing layout)
+      (alloy:enter solid-fraction layout)
+      (alloy:enter button layout)
+      (alloy:enter error-label layout)
 
-    (alloy:on alloy:value (value combo)
-      (declare (ignore value))
-      (bt2:condition-notify (notifier generator)))
-    (alloy:on alloy:activate (button)
-      (generate (kind generator)
-                (isovalue generator)
-                (exp (scale generator))
-                (exp (spacing generator))))
+      (alloy:enter combo focus)
+      (alloy:enter isovalue focus)
+      (alloy:enter scale focus)
+      (alloy:enter spacing focus)
+      (alloy:enter button focus)
 
-    (setf (thread generator)
-          (bt2:make-thread (lambda ()
-                             (let ((last-kind (kind generator))
-                                   (last-isovalue (isovalue generator))
-                                   (last-scale (scale generator))
-                                   (last-spacing (spacing generator)))
-                               (block generation
-                                 (loop
-                                   (bt2:with-lock-held ((lock generator))
-                                     (loop until (or (not (eq (kind generator) last-kind))
-                                                     (/= (isovalue generator) last-isovalue)
-                                                     (/= (scale generator) last-scale)
-                                                     (/= (spacing generator) last-spacing)
-                                                     (done generator))
-                                           do (bt2:condition-wait (notifier generator) (lock generator)))
-                                     (when (done generator)
-                                       (return-from generation nil))
-                                     (setf last-kind (kind generator)
-                                           last-isovalue (isovalue generator)
-                                           last-scale (scale generator)
-                                           last-spacing (spacing generator))
-                                     (handler-case (generate (kind generator) (isovalue generator) (exp (scale generator)) (exp (spacing generator)))
-                                       ;; Are these thread-safe?
-                                       ;; I think so; we have the *lock* above.
-                                       ;;
-                                       ;; TODO: Allow copying (see alloy:copy-event).
-                                       (error (e)
-                                         (setf (alloy:value error-label) (format nil "Error: ~A" e)))
-                                       (:no-error (result)
-                                         (declare (ignore result))
-                                         (setf (alloy:value error-label) "Error: none"))))))))
-                           :name "Mesh generator"))))
+      (alloy:on alloy:value (value combo)
+        (declare (ignore value))
+        (bt2:condition-notify (notifier generator)))
+      (alloy:on alloy:activate (button)
+        (bt2:with-lock-held ((lock generator))
+          (generate* (kind generator)
+                     (isovalue generator)
+                     (exp (scale generator))
+                     (exp (spacing generator)))))
+
+      (setf (thread generator)
+            (bt2:make-thread (lambda ()
+                               (let ((last-kind (kind generator))
+                                     (last-isovalue (isovalue generator))
+                                     (last-scale (scale generator))
+                                     (last-spacing (spacing generator))
+                                     (*read-default-float-format* 'single-float))
+                                 (block generation
+                                   (loop
+                                     (bt2:with-lock-held ((lock generator))
+                                       (loop until (or (not (eq (kind generator) last-kind))
+                                                       (/= (isovalue generator) last-isovalue)
+                                                       (/= (scale generator) last-scale)
+                                                       (/= (spacing generator) last-spacing)
+                                                       (done generator))
+                                             do (bt2:condition-wait (notifier generator) (lock generator)))
+                                       (when (done generator)
+                                         (return-from generation nil))
+                                       (setf last-kind (kind generator)
+                                             last-isovalue (isovalue generator)
+                                             last-scale (scale generator)
+                                             last-spacing (spacing generator))
+                                       (generate* (kind generator)
+                                                  (isovalue generator)
+                                                  (exp (scale generator))
+                                                  (exp (spacing generator))))))))
+                             :name "Mesh generator")))))
 
 (defmethod quit ((generator generator))
   (setf (done generator) t)
