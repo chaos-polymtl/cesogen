@@ -1,6 +1,6 @@
 ;;;; mesh.lisp — Mesh classes
 ;;;;
-;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2024 Paul A. Patience <paul@apatience.com>
+;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2025 Paul A. Patience <paul@apatience.com>
 ;;;; SPDX-License-Identifier: MIT
 
 ;;;* Package definition
@@ -39,6 +39,7 @@ See @CESOGEN-MESH.")
   (cell-data generic-function)
   (points-per-cell generic-function)
   (bounds generic-function)
+  (area generic-function)
   (volume generic-function)
   (point-neighbors generic-function)
   (cell-neighbors generic-function)
@@ -76,6 +77,9 @@ See @CESOGEN-MESH.")
 
 (defgeneric bounds (mesh)
   (:documentation "Return the bounds of MESH."))
+
+(defgeneric area (mesh)
+  (:documentation "Return the area of MESH."))
 
 (defgeneric volume (mesh)
   (:documentation "Return the volume of MESH."))
@@ -622,6 +626,7 @@ If neither is provided, the point adjacency list is computed."
   (make-triangle-mesh function)
   (points-per-cell (method () (triangle-mesh)))
   (bounds (method () (triangle-mesh)))
+  (area (method () (triangle-mesh)))
   (volume (method () (triangle-mesh)))
   (point-distances (method () (triangle-mesh function)))
   (cell-distances (method () (triangle-mesh function))))
@@ -675,6 +680,32 @@ If CELLS is NIL, indexate the unindexed triangle mesh stored in POINTS."
         (alexandria:maxf (aref bounds 4) y1 y2 y3)
         (alexandria:maxf (aref bounds 5) z1 z2 z3)))
     bounds))
+
+(defmethod area ((mesh triangle-mesh))
+  "Compute the area of MESH."
+  (declare (optimize speed))
+  (loop with points of-type (simple-array double-float (*)) = (points mesh)
+        with cells of-type (simple-array array-index (*)) = (cells mesh)
+        for ci below (length cells) by 3
+        for p0 = (* 3 (aref cells (+ 0 ci)))
+        for p1 = (* 3 (aref cells (+ 1 ci)))
+        for p2 = (* 3 (aref cells (+ 2 ci)))
+        for x0 = (aref points (+ 0 p0))
+        for y0 = (aref points (+ 1 p0))
+        for z0 = (aref points (+ 2 p0))
+        for x1 = (- (aref points (+ 0 p1)) x0)
+        for y1 = (- (aref points (+ 1 p1)) y0)
+        for z1 = (- (aref points (+ 2 p1)) z0)
+        for x2 = (- (aref points (+ 0 p2)) x0)
+        for y2 = (- (aref points (+ 1 p2)) y0)
+        for z2 = (- (aref points (+ 2 p2)) z0)
+        ;; cross product
+        for xr = (- (* y1 z2) (* z1 y2))
+        for yr = (- (* z1 x2) (* x1 z2))
+        for zr = (- (* x1 y2) (* y1 x2))
+        sum (sqrt (+ (* xr xr) (* yr yr) (* zr zr)))
+          into result double-float
+        finally (return (/ result 2d0))))
 
 ;;; Algorithm described in “Efficient feature extraction for 2D/3D
 ;;; objects in mesh representation” by Cha Zhang and Tsuhan Chen (2001) [1,2].
