@@ -228,6 +228,26 @@ If both are provided, BOUNDS is interpreted as the origin."
             (aref bounds 5) (upper (aref origin 2) (aref spacing 2) (aref dimensions 2)))
       bounds)))
 
+(defmethod area ((mesh uniform-mesh))
+  "Compute the area of MESH."
+  (declare (optimize speed))
+  (let* ((bounds (bounds mesh))
+         (dx (- (aref bounds 3) (aref bounds 0)))
+         (dy (- (aref bounds 4) (aref bounds 1)))
+         (dz (- (aref bounds 5) (aref bounds 2))))
+    (declare ((simple-array double-float (6)) bounds))
+    (+ (* 2 dy dz) (* 2 dx dz) (* 2 dx dy))))
+
+(defmethod volume ((mesh uniform-mesh))
+  "Compute the volume of MESH."
+  (declare (optimize speed))
+  (let* ((bounds (bounds mesh))
+         (dx (- (aref bounds 3) (aref bounds 0)))
+         (dy (- (aref bounds 4) (aref bounds 1)))
+         (dz (- (aref bounds 5) (aref bounds 2))))
+    (declare ((simple-array double-float (6)) bounds))
+    (* dx dy dz)))
+
 ;;;** Unstructured meshes
 
 (defsection @mesh-unstructured (:title "Unstructured meshes")
