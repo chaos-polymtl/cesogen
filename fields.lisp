@@ -1930,6 +1930,7 @@ difference."
                      (mul-scalar (aref a 4) (aref factor 1))
                      (mul-scalar (aref a 5) (aref factor 2))))
            ;; FIXME Does not accept infinities.
+           ;; Just means you need to box the cylinder first.
            (rotate-point (point angle axis)
              (let* ((x (aref point 0))
                     (y (aref point 1))
@@ -1954,14 +1955,20 @@ difference."
                        (+ (* z (+ c (* w w 1-c))) (* x (- wu-wuc vs)) (* y (+ vw-vwc us))))))
            ;; FIXME Is this correct for negated SDFs?
            (rotate (a angle axis)
-             (let ((lower (rotate-point (subseq a 0 3) angle axis))
-                   (upper (rotate-point (subseq a 3) angle axis)))
-               (vector (aref lower 0)
-                       (aref lower 1)
-                       (aref lower 2)
-                       (aref upper 0)
-                       (aref upper 1)
-                       (aref upper 2))))
+             (let* ((lower (rotate-point (subseq a 0 3) angle axis))
+                    (upper (rotate-point (subseq a 3) angle axis))
+                    (l0 (aref lower 0))
+                    (l1 (aref lower 1))
+                    (l2 (aref lower 2))
+                    (u0 (aref upper 0))
+                    (u1 (aref upper 1))
+                    (u2 (aref upper 2)))
+               (vector (min l0 u0)
+                       (min l1 u1)
+                       (min l2 u2)
+                       (max l0 u0)
+                       (max l1 u1)
+                       (max l2 u2))))
            (recur (operation)
              (cond
                ((vectorp operation)
@@ -2033,7 +2040,9 @@ difference."
   (evaluate-bounding-box `(union #(2 2 2 3 3 3) #(0 0 0 1 1 1)))
   (evaluate-bounding-box `(intersection #(2 2 2 3 3 3) #(0 0 0 1 1 1)))
   (evaluate-bounding-box `(negate (negate #(0 0 0 1 1 1))))
-  (evaluate-bounding-box `(scale (translate #(0 0 0 1 1 1) #(1 2 3)) #(2 2 2))))
+  (evaluate-bounding-box `(scale (translate #(0 0 0 1 1 1) #(1 2 3)) #(2 2 2)))
+  ;; FIXME Rotations
+  (evaluate-bounding-box `(rotate #(0 0 0 1 1 1) ,pi #(0 0 1))))
 
 ;;; The DSL is something like:
 ;;;
@@ -2052,7 +2061,7 @@ difference."
 ;;;
 ;;; TODO More error checking for arguments to operations, etc.
 ;;; So that error messages are clearer.
-(defun generate-sdf (args)
+(defun generate-sdf (args &optional explicit-bbox)
   (when (null args)
     (error "No SDF provided."))
   (let ((sdfs '())
@@ -2067,16 +2076,17 @@ difference."
             (when f
               (push `(function ,f) sdfs)
               (push arg sdfs-list)
-              (cond ((equal arg "sphere") ; 1-sphere of 2-norm
-                     (push #(-1 -1 -1 1 1 1) bboxes))
-                    ((equal arg "cylinder")
-                     (push #(-1 -1 :-infinity 1 1 :+infinity) bboxes))
-                    ((equal arg "box")  ; 1-sphere of infinity norm
-                     (push #(-1 -1 -1 1 1 1) bboxes))
-                    ;; Cannot guess.
-                    (t (push #(:-infinity :-infinity :-infinity
-                               :+infinity :+infinity :+infinity)
-                             bboxes)))
+              (when (null explicit-bbox)
+                (cond ((equal arg "sphere") ; 1-sphere of 2-norm
+                       (push #(-1 -1 -1 1 1 1) bboxes))
+                      ((equal arg "cylinder")
+                       (push #(-1 -1 :-infinity 1 1 :+infinity) bboxes))
+                      ((equal arg "box") ; 1-sphere of infinity norm
+                       (push #(-1 -1 -1 1 1 1) bboxes))
+                      ;; Cannot guess.
+                      (t (push #(:-infinity :-infinity :-infinity
+                                 :+infinity :+infinity :+infinity)
+                               bboxes))))
               (return)))
           (let ((op (cdr (assoc arg *sdf-nilary-operations* :test #'equal))))
             (when op
@@ -2084,7 +2094,8 @@ difference."
                 (error "No SDFs to apply ~S to." op))
               (push (list op (pop sdfs)) sdfs)
               (push (list op (pop sdfs-list)) sdfs-list)
-              (push (list op (pop bboxes)) bboxes)
+              (when (null explicit-bbox)
+                (push (list op (pop bboxes)) bboxes))
               (return)))
           (let ((op (cdr (assoc arg *sdf-unary-operations* :test #'equal))))
             (when op
@@ -2107,7 +2118,8 @@ difference."
                         finally (return (values args raw-args)))
                 (push (list* op (pop sdfs) args) sdfs)
                 (push (list* op (pop sdfs-list) raw-args) sdfs-list)
-                (push (list* op (pop bboxes) args) bboxes))
+                (when (null explicit-bbox)
+                  (push (list* op (pop bboxes) args) bboxes)))
               (return)))
           (let ((op (cdr (assoc arg *sdf-binary-operations* :test #'equal))))
             (when op
@@ -2124,10 +2136,11 @@ difference."
                             (a (pop sdfs-list)))
                         (list op a b))
                       sdfs-list)
-                (push (let ((b (pop bboxes))
-                            (a (pop bboxes)))
-                        (list op a b))
-                      bboxes))
+                (when (null explicit-bbox)
+                  (push (let ((b (pop bboxes))
+                              (a (pop bboxes)))
+                          (list op a b))
+                        bboxes)))
               (return)))
           (when (let ((ext (string-downcase (pathname-type arg))))
                   (or (equal ext "obj")
@@ -2137,7 +2150,8 @@ difference."
             (let ((mesh (serdes:deserialize (pathname arg))))
               (push (proximity:distance-function mesh) sdfs)
               (push arg sdfs-list)
-              (push (mesh:bounds mesh) bboxes))
+              (when (null explicit-bbox)
+                (push (mesh:bounds mesh) bboxes)))
             (return))
           (handler-case (progn (push (equation arg) sdfs)
                                (push arg sdfs-list)
@@ -2151,10 +2165,12 @@ difference."
       (values (if (rest sdfs)
                   (eval `(make-sdf (intersection ,@(reverse sdfs))))
                   (eval `(make-sdf ,(first sdfs))))
-              (evaluate-bounding-box
-               (if (rest bboxes)
-                   `(intersection ,@(reverse bboxes))
-                   (first bboxes)))
+              (if (null explicit-bbox)
+                  (evaluate-bounding-box
+                   (if (rest bboxes)
+                       `(intersection ,@(reverse bboxes))
+                       (first bboxes)))
+                  explicit-bbox)
               (if (rest sdfs-list)
                   `(intersection ,@(reverse sdfs-list))
                   (first sdfs-list))))))
