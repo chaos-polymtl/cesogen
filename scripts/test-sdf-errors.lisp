@@ -841,8 +841,11 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
          (grid (mesh:make-uniform-mesh bounds :spacing spacing)))
     (ensure-directories-exist *default-pathname-defaults*)
     (let ((pathname (uiop:merge-pathnames* "octo-armadillo.ply")))
-      (serdes:serialize (contour:contour grid (f:intersection (f:scale tpms scaling) model))
-                        pathname)
+      (let ((real0 (get-internal-real-time)))
+        (serdes:serialize (contour:contour grid (f:intersection (f:scale tpms scaling) model))
+                          pathname)
+        (format t "armadillo-realtime ~,6Fs~%" (/ (- (get-internal-real-time) real0)
+                                                  internal-time-units-per-second)))
       (f3d:render pathname
                   :output (ensure-pathname-type pathname "png")
                   :show-background nil
@@ -881,8 +884,11 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
          (grid (mesh:make-uniform-mesh bounds :spacing spacing)))
     (ensure-directories-exist *default-pathname-defaults*)
     (let ((pathname (uiop:merge-pathnames* "neovius-bunny.ply")))
-      (serdes:serialize (contour:contour grid (f:intersection (f:scale tpms scaling) model))
-                        pathname)
+      (let ((real0 (get-internal-real-time)))
+        (serdes:serialize (contour:contour grid (f:intersection (f:scale tpms scaling) model))
+                          pathname)
+        (format t "bunny-realtime ~,6Fs~%" (/ (- (get-internal-real-time) real0)
+                                              internal-time-units-per-second)))
       (f3d:render pathname
                   :output (ensure-pathname-type pathname "png")
                   :show-background nil
@@ -911,6 +917,50 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                 :camera (list :position #(-200d0 -500d0 300d0))
                 :enable-ambient-occlusion t
                 :enable-tone-mapping t)))
+
+#+(or)
+(let ((*default-pathname-defaults* (asdf:system-relative-pathname
+                                    "cesogen" "paper-results/plots/20250125/")))
+  (loop for i in '(1 3 6)
+        do (f3d:render (uiop:merge-pathnames* (format nil "k~D-s0p05-n100.ply" i))
+                       :output (uiop:merge-pathnames* (format nil "k~D-s0p05-n100-mesh.png" i))
+                       :show-background nil
+                       :up-direction :+z
+                       :window-resolution #(800 800)
+                       :camera (list :position #(7.5d0 5.5d0 4.5d0))
+                       :enable-ambient-occlusion t
+                       :enable-tone-mapping t)))
+
+#+(or)
+(let* ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "paper-results/plots/20250125/"))
+       (pathname (uiop:merge-pathnames* "hourglass.ply")))
+  (serdes:serialize
+   (cesogen:contour
+    (cesogen:make-uniform-mesh #(-1d0 -1d0 -1d0 1d0 1d0 1d0)
+                               :spacing (vector 0.05d0 0.05d0 0.05d0))
+    (cesogen:make-sdf
+     (cesogen:intersection
+      (cesogen:negate
+       (cesogen:translate
+        (cesogen:rotate
+         (cesogen:scale #'cesogen:cylinder #(0.5d0 0.5d0 0.5d0))
+         (/ pi 2) #(0d0 1d0 0d0))
+        #(0d0 -1d0 0d0)))
+      (cesogen:negate
+       (cesogen:translate
+        (cesogen:rotate
+         (cesogen:scale #'cesogen:cylinder #(0.5d0 0.5d0 0.5d0))
+         (/ pi 2) #(0d0 1d0 0d0))
+        #(0d0 1d0 0d0))))))
+   pathname)
+  (f3d:render pathname
+              :output (ensure-pathname-type pathname "png")
+              :show-background nil
+              :up-direction :+z
+              :window-resolution #(800 800)
+              :camera (list :position #(7.5d0 5.5d0 4.5d0))
+              :enable-ambient-occlusion t
+              :enable-tone-mapping t))
 
 ;;;* Results
 
