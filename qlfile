@@ -9,7 +9,9 @@ git cffi https://github.com/cffi/cffi :ref 33970351e71bb5f12ba56fc40270089e948ae
 git cl-reexport https://github.com/takagi/cl-reexport :ref 03ad7a0e7307e510b3b25a622d3c5f8a077879b4
 git clingon https://github.com/dnaeon/clingon :ref ff4fda1768551fecdf1c527a3097ae99ba5f40b5
 git colorize https://github.com/kingcons/colorize :ref ea676b584e0899cec82f21a9e6871172fe3c0eb5
+git documentation-utils https://github.com/Shinmera/documentation-utils :ref 0665d6e43d135d02658292ac1dae3b17ff426889
 git esrap https://github.com/scymtym/esrap :ref 4c82a863871e117f0041b9ef37e61c0b62318aa7
+git float-features https://github.com/Shinmera/float-features :ref f10113a5b828aa32e501c4650dcf654832e32d25
 http html-encode http://beta.quicklisp.org/archive/html-encode/2010-10-06/html-encode-1.2.tgz
 git ieee-floats https://github.com/marijnh/ieee-floats/ :ref 566b51a005e81ff618554b9b2f0b795d3b29398d
 git introspect-environment https://github.com/Bike/introspect-environment :ref 8fb20a1a33d29637a22943243d1482a20c32d6ae
@@ -23,5 +25,6 @@ git pythonic-string-reader https://github.com/smithzvk/pythonic-string-reader/ :
 git slime-swank https://github.com/slime/slime/ :ref 0cc2e736112a0bc2a048ef6efd11dd67e3fbf7ad
 git split-sequence https://github.com/sharplispers/split-sequence :tag v2.0.1
 git trivial-features https://github.com/trivial-features/trivial-features :tag v1.0
+git trivial-indent https://github.com/Shinmera/trivial-indent :ref fc7380b0f5683a6f531150c4bfca724a621cfc0b
 git trivial-with-current-source-form https://github.com/scymtym/trivial-with-current-source-form :ref 9e343e043a77a5478c1f77bb626db22335fbbfb8
 git with-user-abort https://github.com/compufox/with-user-abort :ref 60693b4a1354faf17107ad6003b0b870cca37081

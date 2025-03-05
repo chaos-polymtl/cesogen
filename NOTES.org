@@ -20,6 +20,14 @@ all we need if the mesh is similar.
 
 Barycenter (centroid) of triangle is the average of the 3 vertices.
 
+* Terms used
+** Offset, like curv, unlike bauble which uses expand, and fogleman/sdf which uses dilate/erode
+https://www.blakecourter.com/2023/05/05/what-is-offset.html uses offset,
+and I think that is a developer of nTop.
+Also, the post presents unit gradient fields (UGFs) which it says are an
+extension of SDFs.
+So I will use the term offset.
+
 * Examples
 Can have in examples/ various sample SDFs like @spherical-gyroid, etc.
 Cool!

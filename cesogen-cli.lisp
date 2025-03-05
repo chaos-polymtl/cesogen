@@ -1,13 +1,14 @@
 ;;;; cesogen-cli.lisp — Command-line interface for Cesogen
 ;;;;
-;;;; SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+;;;; SPDX-FileCopyrightText: Copyright (c) 2023, 2025 Paul A. Patience <paul@apatience.com>
 ;;;; SPDX-License-Identifier: MIT
 
 ;;;* Package definition
 
 (uiop:define-package #:cesogen/cli
   (:use #:common-lisp #:cesogen)
-  (:shadowing-import-from #:cesogen #:identity #:union #:intersection)
+  (:shadowing-import-from #:cesogen #:identity #:union #:intersection #:complement)
+  (:import-from #:float-features)
   (:import-from #:clingon)
   (:import-from #:mgl-pax #:defsection #:section))
 (in-package #:cesogen/cli)
@@ -34,6 +35,12 @@
     :long-name "backtrace"
     :key :backtrace)
    (clingon:make-option
+    :string
+    :description "explicit bounds of contouring grid"
+    :short-name #\b
+    :parameter "BOUNDS"
+    :key :bounds)
+   (clingon:make-option
     :choice
     :description "contouring method"
     :short-name #\m
@@ -59,6 +66,10 @@
     :description "print diagnostic messages"
     :short-name #\v
     :key :verbose)))
+
+(defun parse-bounds (cmd)
+  (let ((string (clingon:getopt cmd :bounds)))
+    (if (null string) nil (cesogen/fields::parse-vector string 6))))
 
 (defun parse-spacing (cmd bounds)
   (let ((string (clingon:getopt cmd :spacing)))
@@ -98,7 +109,7 @@
                                 (t (format *error-output* "cesogen: ~A~%" e)))
                           (clingon:exit +exit-failure+))))
     (multiple-value-bind (sdf box list)
-        (generate-sdf (clingon:command-arguments cmd))
+        (generate-sdf (clingon:command-arguments cmd) (parse-bounds cmd))
       (when (clingon:getopt cmd :verbose)
         (format *error-output* "cesogen: ")
         (labels ((recur (operation depth)
@@ -125,11 +136,13 @@
             (format *error-output* "cesogen: grid bounds empty: ~A~%"
                     (format-bounds nil box))
             (clingon:exit +exit-failure+)))
-        (when (or (find :-infinity box)
-                  (find :+infinity box))
-          (format *error-output* "cesogen: infinity in grid bounds: ~A~%"
-                  (format-bounds nil box))
-          (clingon:exit +exit-failure+))
+        (when (some #'keywordp box)
+          (setf box (map 'vector (lambda (x)
+                                   (case x
+                                     (:-infinity -1d0)
+                                     (:+infinity 1d0)
+                                     (t x)))
+                         box)))
         ;; FIXME What if because of precision we get a wall
         ;; which results in a hole?
         ;; E.g., we could have the bounds, but we don't make
@@ -144,9 +157,10 @@
                     (format-bounds nil (spacing grid)))
             (format *error-output* "cesogen: grid dimensions: ~{~A~^ ~}~%"
                     (coerce (dimensions grid) 'list)))
-          (serialize (contour grid sdf :method (intern (string-upcase
-                                                        (clingon:getopt cmd :method))
-                                                       '#:keyword))
+          (serialize (float-features:with-float-traps-masked (:overflow :invalid)
+                       (contour grid sdf :method (intern (string-upcase
+                                                          (clingon:getopt cmd :method))
+                                                         '#:keyword)))
                      (pathname (clingon:getopt cmd :output-file))))))))
 
 (defun top-level/command ()

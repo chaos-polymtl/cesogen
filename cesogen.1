@@ -1,6 +1,6 @@
-.\" SPDX-FileCopyrightText: Copyright (c) 2024 Paul A. Patience <paul@apatience.com>
+.\" SPDX-FileCopyrightText: Copyright (c) 2024-2025 Paul A. Patience <paul@apatience.com>
 .\" SPDX-License-Identifier: MIT
-.Dd February 1, 2024
+.Dd March 5, 2025
 .Dt CESOGEN 1
 .Os
 .Sh NAME
@@ -338,36 +338,32 @@ They apply to the immediately preceding SDFs.
 .Pp
 The unary operations are the following:
 .Pp
-.Bl -tag -width "rotate angle axis" -compact
+.Bl -tag -width "scale k | kx,ky,kz" -compact
 .It Ic complement
 Boolean complement.
-.It Ic dilate Ar offset
+.It Ic offset Ar d
 Morphologically dilate by
-.Ar offset
-(one component).
-.It Ic erode Ar offset
-Morphologically erode by
-.Ar offset
-(one component).
-.It Ic shell Ar thickness
-Take the shell of specified
-.Ar thickness
-(one component).
-.It Ic translate Ar offsets
+.Ar d .
+.It Ic shell Ar d
+Take the shell of thickness
+.Ar d .
+.It Ic move Ar dx Ns Cm , Ns Ar dy Ns Cm , Ns Ar dz
 Translate by
 .Ar offsets
 (three components).
-.It Ic scale Ar factors
-Scale by
-.Ar factors
-(three components).
-.It Ic rotate Ar angle axis
-Rotate by
-.Ar angle
-(one component)
-along
+.It Ic scale Ar k | Ar kx Ns , Ns Ar ky Ns , Ns Ar kz
+Scale by factors (one or three components).
+.It Ic rotate Ar axis angle
+Rotate about
 .Ar axis
-(three).
+(three components)
+by
+.Ar angle
+(one component).
+.It Ic orient Ar axis
+Orient along
+.Ar axis
+(three components).
 .El
 .Pp
 Vector components are separated by commas.

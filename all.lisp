@@ -17,5 +17,5 @@ It reexports the [CESOGEN/MESH][package], [CESOGEN/CONTOUR][package],
                  #:cesogen/fields
                  #:cesogen/proximity
                  #:cesogen/serdes)
-  (:shadowing-import-from #:cesogen/fields #:identity #:union #:intersection))
+  (:shadowing-import-from #:cesogen/fields #:identity #:union #:intersection #:complement))
 (in-package #:cesogen/all)

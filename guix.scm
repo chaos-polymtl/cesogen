@@ -1,4 +1,4 @@
-;;; SPDX-FileCopyrightText: Copyright (c) 2023-2024 Paul A. Patience <paul@apatience.com>
+;;; SPDX-FileCopyrightText: Copyright (c) 2023-2025 Paul A. Patience <paul@apatience.com>
 ;;; SPDX-License-Identifier: MIT
 
 ;; Usage:
@@ -62,6 +62,7 @@
              python-pyvista
              sbcl-alexandria
              sbcl-clingon
+             sbcl-float-features
              sbcl-introspect-environment
              sbcl-mgl-pax
              sbcl-nibbles

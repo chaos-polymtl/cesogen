@@ -1,6 +1,6 @@
 ;;;; fields.lisp — Signed distance fields
 ;;;;
-;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2023 Paul A. Patience <paul@apatience.com>
+;;;; SPDX-FileCopyrightText: Copyright (c) 2022-2023, 2025 Paul A. Patience <paul@apatience.com>
 ;;;; SPDX-License-Identifier: MIT
 
 ;;;* Package definition
@@ -15,7 +15,7 @@ See @CESOGEN-FIELDS.")
                     (#:a #:alexandria))
   (:import-from #:introspect-environment)
   (:import-from #:mgl-pax #:defsection #:section #:macro)
-  (:shadow #:identity #:union #:intersection))
+  (:shadow #:identity #:union #:intersection #:complement))
 (in-package #:cesogen/fields)
 
 ;;;* Documentation
@@ -30,6 +30,9 @@ See @CESOGEN-FIELDS.")
 ;;; https://github.com/fogleman/sdf, and some of the operations are
 ;;; implemented in the same way, particularly scale, which I was getting
 ;;; wrong with the final factor.
+;;; The naming of some functions are also inspired by
+;;; https://curv3d.org/ (see https://curv3d.org/cheatsheet/) and
+;;; https://bauble.studio/ (see https://bauble.studio/help/).
 ;;;
 ;;; Formulas and code for SDFs (both MIT licensed):
 ;;;
@@ -208,6 +211,36 @@ If they're missing or NIL, the operations are skipped."
              ,@body))))))
 
 ;;; HERE
+
+(defmacro cross (x1 y1 z1 x2 y2 z2)
+  "Return (X1, Y1, Z1) cross (X2, Y2, Z2) as multiple values."
+  (a:once-only (x1 y1 z1 x2 y2 z2)
+    `(values (- (* ,y1 ,z2) (* ,z1 ,y2))
+             (- (* ,z1 ,x2) (* ,x1 ,z2))
+             (- (* ,x1 ,y2) (* ,y1 ,x2)))))
+
+(defmacro cross/orient (x y z)
+  "Return (X, Y, Z) cross (0, 0, 1) as multiple values."
+  (let ((x-var (gensym (string 'x)))
+        (y-var (gensym (string 'y)))
+        (z-var (gensym (string 'z))))
+    `(let ((,x-var ,x)
+           (,y-var ,y)
+           (,z-var ,z))
+       (declare (ignore ,z-var))
+       (values (- ,y-var) (- ,x-var) 0))))
+
+(defmacro angle-between (x1 y1 z1 x2 y2 z2)
+  "Return the angle between (X1, Y1, Z1) and (X2, Y2, Z2)."
+  (a:once-only (x1 y1 z1 x2 y2 z2)
+    `(acos (/ (+ (* ,x1 ,x2) (* ,y1 ,y2) (* ,z1 ,z2))
+              (sqrt (* (+ (* ,x1 ,x1) (* ,y1 ,y1) (* ,z1 ,z1))
+                       (+ (* ,x2 ,x2) (* ,y2 ,y2) (* ,z2 ,z2))))))))
+
+(defmacro angle-between/orient (x y z)
+  "Return the angle between (X, Y, Z) and (0, 0, 1)."
+  (a:once-only (x y z)
+    `(acos (/ ,z (sqrt (+ (* ,x ,x) (* ,y ,y) (* ,z ,z)))))))
 
 ;;; FIXME Macro or function too?
 ;;; TODO Should probably use HYPOT here too.
@@ -752,15 +785,15 @@ The unit cell is of size 1×1×1."
 
 ;;;** Operations
 
-;;; TODO Define some kind of DEFINE-OPERATION which stores metadata about
-;;; which arguments need to be recurred over so that the operations can
-;;; be defined outside of MAKE-SDF and so that they can be reused in
-;;; SIDIFUN/2D.
-;;; It might fill a hash table with the argument information, including a
-;;; mapping of the operation names and the uninterned corresponding macro
-;;; name.
+;;; TODO Define some kind of DEFINE-OPERATION which stores metadata
+;;; about which arguments need to be recurred over so that the
+;;; operations can be defined outside of MAKE-SDF and so that they can
+;;; be reused in SIDIFUN/2D.
+;;; It might fill a hash table with the argument information, including
+;;; a mapping of the operation names and the uninterned corresponding
+;;; macro name.
 ;;; It would also automatically generate the individual functions, e.g.,
-;;; TRANSLATE, by invoking them with MAKE-SDF.
+;;; MOVE, by invoking them with MAKE-SDF.
 ;;;
 ;;; For now, users can define their own functions and use them with
 ;;; IDENTITY.
@@ -771,16 +804,16 @@ The unit cell is of size 1×1×1."
 (defsection @operations (:title "Operations")
   (make-sdf macro)
   (identity function)
-  (negate function)
+  (complement function)
   (union function)
   (intersection function)
   (difference function)
-  (dilate function)
-  (erode function)
+  (offset function)
   (shell function)
-  (translate function)
+  (move function)
   (scale function)
   (rotate function)
+  (orient function)
   (equation function)
   (generate-sdf function))
 
@@ -788,6 +821,21 @@ The unit cell is of size 1×1×1."
 ;;; Use the IDENTITY operation to escape function calls from the DSL.
 ;;; TODO Gensyms for popped arguments.
 ;;; TODO Check that required arguments are provided.
+;;;
+;;; XXX Need to evaluate all the arguments before creating the lambda,
+;;; otherwise they will get reevaluated each time.
+;;; For example, in
+;;;
+;;;   (make-sdf (scale f (map 'vector #'+ #(1 2 3) #(4 5 6))))
+;;;
+;;; MAP will be called each time the SDF is evaluated, so while the
+;;; gensyms here are better than nothing, they are still wrong.
+;;; Furthermore, this will allow the rotate operation to check the axis
+;;; outside of the lambda.
+;;;
+;; Orientations of specific SDFs could be detected, like for cylinders,
+;; to make a more optimized SDF.
+;; Could also optimize chained rotations, etc.
 (defmacro make-sdf (operation)
   "Return the SDF corresponding to OPERATION.
 
@@ -840,11 +888,11 @@ The unit cell is of size 1×1×1."
                     (unless (null args)
                       (error "FUNCTION operator contains trailing arguments ~S." args))
                     `(,arg1 ,point))
-                   (negate
+                   (complement
                     (when (null arg1)
                       (error "NIL is not a function."))
                     (unless (null args)
-                      (error "NEGATE operation contains trailing arguments ~S." args))
+                      (error "COMPLEMENT operation contains trailing arguments ~S." args))
                     `(- ,(recur arg1)))
                    (union
                     `(min ,(recur arg1) ,@(mapcar #'recur args)))
@@ -852,62 +900,68 @@ The unit cell is of size 1×1×1."
                     `(max ,(recur arg1) ,@(mapcar #'recur args)))
                    (difference
                     `(max ,(recur arg1) ,@(mapcar (lambda (operation)
-                                                      `(- ,(recur operation)))
-                                                    args)))
-                   (dilate              ; morphological
+                                                    `(- ,(recur operation)))
+                                                  args)))
+                   (offset              ; morphological dilation
                     (let ((offset (pop args)))
                       (unless (null args)
-                        (error "DILATE operation contains trailing arguments ~S." args))
+                        (error "OFFSET operation contains trailing arguments ~S." args))
                       `(- ,(recur arg1) ,offset)))
-                   (erode               ; morphological
-                    (let ((offset (pop args)))
-                      (unless (null args)
-                        (error "ERODE operation contains trailing arguments ~S." args))
-                      `(+ ,(recur arg1) ,offset)))
                    (shell
                     (let ((thickness (pop args)))
                       (unless (null args)
                         (error "SHELL operation contains trailing arguments ~S." args))
                       `(- (abs ,(recur arg1)) (/ ,thickness 2))))
-                   (translate
+                   (move
                     (let ((offset (pop args)))
                       (unless (null args)
-                        (error "TRANSLATE operation contains trailing arguments ~S." args))
-                      `(let ((,point (make-array 3 :element-type (array-element-type ,point)
-                                                   :initial-contents
-                                                   (list (- (aref ,point 0) (aref ,offset 0))
-                                                         (- (aref ,point 1) (aref ,offset 1))
-                                                         (- (aref ,point 2) (aref ,offset 2))))))
-                         ,(recur arg1))))
+                        (error "MOVE operation contains trailing arguments ~S." args))
+                      (let ((offset-var (gensym (string 'offset))))
+                        `(let* ((,offset-var ,offset)
+                                (,point (make-array 3 :element-type (array-element-type ,point)
+                                                      :initial-contents
+                                                      (list (- (aref ,point 0) (aref ,offset-var 0))
+                                                            (- (aref ,point 1) (aref ,offset-var 1))
+                                                            (- (aref ,point 2) (aref ,offset-var 2))))))
+                           ,(recur arg1)))))
                    (scale
                     (let ((factor (pop args)))
                       (unless (null args)
                         (error "SCALE operation contains trailing arguments ~S." args))
-                      `(let ((,point (make-array 3 :element-type (array-element-type ,point)
-                                                   :initial-contents
-                                                   (list (/ (aref ,point 0) (aref ,factor 0))
-                                                         (/ (aref ,point 1) (aref ,factor 1))
-                                                         (/ (aref ,point 2) (aref ,factor 2))))))
-                         (* ,(recur arg1) (min (aref ,factor 0)
-                                                 (aref ,factor 1)
-                                                 (aref ,factor 2))))))
+                      (let ((factor-var (gensym (string 'factor))))
+                        `(let ((,factor-var ,factor))
+                           (if (vectorp ,factor)
+                               (let ((,point (make-array 3 :element-type (array-element-type ,point)
+                                                           :initial-contents
+                                                           (list (/ (aref ,point 0) (aref ,factor-var 0))
+                                                                 (/ (aref ,point 1) (aref ,factor-var 1))
+                                                                 (/ (aref ,point 2) (aref ,factor-var 2))))))
+                                 (* ,(recur arg1) (min (aref ,factor-var 0)
+                                                       (aref ,factor-var 1)
+                                                       (aref ,factor-var 2))))
+                               (let ((,point (make-array 3 :element-type (array-element-type ,point)
+                                                           :initial-contents
+                                                           (list (/ (aref ,point 0) ,factor-var)
+                                                                 (/ (aref ,point 1) ,factor-var)
+                                                                 (/ (aref ,point 2) ,factor-var)))))
+                                 (* ,(recur arg1) ,factor-var)))))))
                    ;; See section 3 of <http://scipp.ucsc.edu/~haber/ph216/rotation_12.pdf>
                    ;; or section 9.2 of <https://hdl.handle.net/2134/18050> for the
                    ;; derivation of the rotation matrix.
                    (rotate
-                    (let ((angle (pop args)) ; radians
-                          (axis (pop args)))
+                    (let ((axis (pop args))
+                          (angle (pop args))) ; radians
                       (unless (null args)
                         (error "ROTATE operation contains trailing arguments ~S." args))
-                      (let ((angle-var (gensym (string 'angle)))
-                            (axis-var (gensym (string 'axis)))
-                            (c (gensym (string 'c)))
-                            (1-c (gensym (string '1-c)))
-                            (s (gensym (string 's)))
+                      (let ((axis-var (gensym (string 'axis)))
+                            (angle-var (gensym (string 'angle)))
                             (axis-norm (gensym (string 'axis-norm)))
                             (u (gensym (string 'u)))
                             (v (gensym (string 'v)))
                             (w (gensym (string 'w)))
+                            (c (gensym (string 'c)))
+                            (1-c (gensym (string '1-c)))
+                            (s (gensym (string 's)))
                             (uv-uvc (gensym (string 'uv-uvc)))
                             (vw-vwc (gensym (string 'vw-vwc)))
                             (wu-wuc (gensym (string 'wu-wuc)))
@@ -917,32 +971,66 @@ The unit cell is of size 1×1×1."
                         (symbol-macrolet ((x `(aref ,point 0))
                                           (y `(aref ,point 1))
                                           (z `(aref ,point 2)))
-                          `(let* ((,point (copy-seq ,point))
-                                  (,angle-var ,angle)
-                                  (,axis-var ,axis)
-                                  (,c (cos ,angle-var))
-                                  (,1-c (- 1 ,c))
-                                  (,s (sin ,angle-var))
-                                  ;; The types of HYPOT's arguments are
-                                  ;; not declared because doing so would
-                                  ;; require examining the type of AXIS.
-                                  (,axis-norm (hypot (aref ,axis-var 0)
-                                                     (aref ,axis-var 1)
-                                                     (aref ,axis-var 2)))
-                                  (,u (/ (aref ,axis-var 0) ,axis-norm))
-                                  (,v (/ (aref ,axis-var 1) ,axis-norm))
-                                  (,w (/ (aref ,axis-var 2) ,axis-norm))
-                                  (,uv-uvc (* ,u ,v ,1-c))
-                                  (,vw-vwc (* ,v ,w ,1-c))
-                                  (,wu-wuc (* ,w ,u ,1-c))
-                                  (,us (* ,u ,s))
-                                  (,vs (* ,v ,s))
-                                  (,ws (* ,w ,s)))
-                             (psetf
-                              ,x (+ (* ,x (+ ,c (* ,u ,u ,1-c))) (* ,y (- ,uv-uvc ,ws)) (* ,z (+ ,wu-wuc ,vs)))
-                              ,y (+ (* ,y (+ ,c (* ,v ,v ,1-c))) (* ,x (+ ,uv-uvc ,ws)) (* ,z (- ,vw-vwc ,us)))
-                              ,z (+ (* ,z (+ ,c (* ,w ,w ,1-c))) (* ,x (- ,wu-wuc ,vs)) (* ,y (+ ,vw-vwc ,us))))
+                          `(let ((,point (copy-seq ,point))
+                                 (,axis-var ,axis)
+                                 (,angle-var ,angle))
+                             (cond
+                               ((every #'zerop ,axis-var)
+                                (error "Cannot rotate about the zero vector."))
+                               ((zerop ,angle-var))
+                               ((and (zerop (aref ,axis-var 1)) (zerop (aref ,axis-var 2)))
+                                (let ((,c (cos ,angle-var))
+                                      (,s (sin ,angle-var)))
+                                  (psetf
+                                   ,y (+ (* ,y ,c) (* ,z (- ,s)))
+                                   ,z (+ (* ,z ,c) (* ,y (+ ,s))))))
+                               ((and (zerop (aref ,axis-var 0)) (zerop (aref ,axis-var 2)))
+                                (let* ((,c (cos ,angle-var))
+                                       (,s (sin ,angle-var)))
+                                  (psetf
+                                   ,x (+ (* ,x ,c) (* ,z (+ ,s)))
+                                   ,z (+ (* ,z ,c) (* ,x (- ,s))))))
+                               ((and (zerop (aref ,axis-var 0)) (zerop (aref ,axis-var 1)))
+                                (let* ((,c (cos ,angle-var))
+                                       (,s (sin ,angle-var)))
+                                  (psetf
+                                   ,x (+ (* ,x ,c) (* ,y (- ,s)))
+                                   ,y (+ (* ,y ,c) (* ,x (+ ,s))))))
+                               (t
+                                (let* (;; The types of HYPOT's arguments are
+                                       ;; not declared because doing so would
+                                       ;; require examining the type of AXIS.
+                                       (,axis-norm (hypot (aref ,axis-var 0)
+                                                          (aref ,axis-var 1)
+                                                          (aref ,axis-var 2)))
+                                       (,u (/ (aref ,axis-var 0) ,axis-norm))
+                                       (,v (/ (aref ,axis-var 1) ,axis-norm))
+                                       (,w (/ (aref ,axis-var 2) ,axis-norm))
+                                       (,c (cos ,angle-var))
+                                       (,1-c (- 1 ,c))
+                                       (,s (sin ,angle-var))
+                                       (,uv-uvc (* ,u ,v ,1-c))
+                                       (,vw-vwc (* ,v ,w ,1-c))
+                                       (,wu-wuc (* ,w ,u ,1-c))
+                                       (,us (* ,u ,s))
+                                       (,vs (* ,v ,s))
+                                       (,ws (* ,w ,s)))
+                                  (psetf
+                                   ,x (+ (* ,x (+ ,c (* ,u ,u ,1-c))) (* ,y (- ,uv-uvc ,ws)) (* ,z (+ ,wu-wuc ,vs)))
+                                   ,y (+ (* ,y (+ ,c (* ,v ,v ,1-c))) (* ,x (+ ,uv-uvc ,ws)) (* ,z (- ,vw-vwc ,us)))
+                                   ,z (+ (* ,z (+ ,c (* ,w ,w ,1-c))) (* ,x (- ,wu-wuc ,vs)) (* ,y (+ ,vw-vwc ,us)))))))
                              ,(recur arg1))))))
+                   (orient
+                    (let ((axis (pop args)))
+                      (unless (null args)
+                        (error "ORIENT operation contains trailing arguments ~S." args))
+                      (let ((axis-var (gensym (string 'axis))))
+                        `(let ((,axis-var ,axis))
+                           ,(recur `(rotate ,arg1
+                                            (multiple-value-bind (u v w)
+                                                (cross/orient (aref ,axis-var 0) (aref ,axis-var 1) (aref ,axis-var 2))
+                                              (make-array 3 :initial-contents (list u v w)))
+                                            (angle-between/orient (aref ,axis-var 0) (aref ,axis-var 1) (aref ,axis-var 2))))))))
                    (t
                     (error "SDF operation ~S is unknown." operation))))))
       (let ((body (recur operation)))
@@ -963,12 +1051,12 @@ The unit cell is of size 1×1×1."
 (define-compiler-macro identity (f)
   `(make-sdf (identity ,f)))
 
-(defun negate (f)
-  "Return the negation of F."
-  (make-sdf (negate f)))
+(defun complement (f)
+  "Return the complement of F."
+  (make-sdf (complement f)))
 
-(define-compiler-macro negate (f)
-  `(make-sdf (negate (identity ,f))))
+(define-compiler-macro complement (f)
+  `(make-sdf (complement (identity ,f))))
 
 (defun union (&rest fs)
   "Return the approximate union of FS."
@@ -1020,19 +1108,12 @@ difference."
   (assert (not (null fs)))
   `(make-sdf (difference ,@(loop for f in fs collect `(identity ,f)))))
 
-(defun dilate (f offset)
+(defun offset (f offset)
   "Return the morphological dilation of F by OFFSET."
-  (make-sdf (dilate f offset)))
+  (make-sdf (offset f offset)))
 
-(define-compiler-macro dilate (f offset)
-  `(make-sdf (dilate (identity ,f) ,offset)))
-
-(defun erode (f offset)
-  "Return the morphological erosion of F by OFFSET."
-  (make-sdf (erode f offset)))
-
-(define-compiler-macro erode (f offset)
-  `(make-sdf (erode (identity ,f) ,offset)))
+(define-compiler-macro offset (f offset)
+  `(make-sdf (offset (identity ,f) ,offset)))
 
 (defun shell (f thickness)
   "Return the shell of F of THICKNESS."
@@ -1041,12 +1122,12 @@ difference."
 (define-compiler-macro shell (f thickness)
   `(make-sdf (shell (identity ,f) ,thickness)))
 
-(defun translate (f offset)
+(defun move (f offset)
   "Return the translation of F by OFFSET."
-  (make-sdf (translate f offset)))
+  (make-sdf (move f offset)))
 
-(define-compiler-macro translate (f offset)
-  `(make-sdf (translate (identity ,f) ,offset)))
+(define-compiler-macro move (f offset)
+  `(make-sdf (move (identity ,f) ,offset)))
 
 (defun scale (f factor)
   "Return the scaling of F by FACTOR."
@@ -1055,12 +1136,19 @@ difference."
 (define-compiler-macro scale (f factor)
   `(make-sdf (scale (identity ,f) ,factor)))
 
-(defun rotate (f angle axis)
-  "Return the rotation of F by ANGLE radians about AXIS."
-  (make-sdf (rotate f angle axis)))
+(defun rotate (f axis angle)
+  "Return the rotation of F about AXIS by ANGLE radians."
+  (make-sdf (rotate f axis angle)))
 
-(define-compiler-macro rotate (f angle axis)
-  `(make-sdf (rotate (identity ,f) ,angle ,axis)))
+(define-compiler-macro rotate (f axis angle)
+  `(make-sdf (rotate (identity ,f) ,axis ,angle)))
+
+(defun orient (f axis)
+  "Return the orientation of F along AXIS."
+  (make-sdf (orient f axis)))
+
+(define-compiler-macro orient (f axis)
+  `(make-sdf (orient (identity ,f) ,axis)))
 
 ;;; PARSE-NUMBER returns two values: the parsed number or NIL if the
 ;;; number is invalid, and the index in STRING that it stopped parsing
@@ -1763,46 +1851,46 @@ difference."
   `(("sphere" . sphere)
     ("cylinder" . cylinder)
     ("box" . box)
-    ("gyroid" . gyroid)
-    ("d" . d-surface)
-    ("p" . p-surface)
-    ("iwp" . iwp-surface)
-    ("neovius" . neovius)
-    ("c(y)" . cy-surface)
-    ("lidinoid" . lidinoid)
-    ("octo" . octo-surface)
-    ("frd" . frd-surface)
-    ("s" . s-surface)
-    ("p+c(p)" . p+cp-surface)
-    ("split-p" . split-p)
-    ("f" . f-surface)
-    ("c(d)" . cd-surface)
-    ("g-prime" . gp-surface)
-    ("g-prime-2" . gp2-surface)
-    ("d-prime" . dp-surface)
-    ("k" . k-surface)
-    ("c(s)" . cs-surface)
-    ("y" . y-surface)
-    ("+-y" . pmy-surface)
-    ("c(+-y)" . cpmy-surface)
-    ("c(i2-y**)" . c-i2-y**-surface)
-    ("w" . w-surface)
-    ("q*" . q*-surface)
-    ("c(g)" . cg-surface)
-    ("slotted-p" . slotted-p)))
+    ("tpms.gyroid" . gyroid)            ; G alias?
+    ("tpms.d" . d-surface)
+    ("tpms.p" . p-surface)
+    ("tpms.iwp" . iwp-surface)
+    ("tpms.neovius" . neovius)          ; C(P) alias?
+    ("tpms.cy" . cy-surface)
+    ("tpms.lidinoid" . lidinoid)        ; L alias?
+    ("tpms.octo" . octo-surface)
+    ("tpms.frd" . frd-surface)
+    ("tpms.s" . s-surface)
+    ("tpms.ppcp" . p+cp-surface)
+    ("tpms.splitp" . split-p)
+    ("tpms.f" . f-surface)
+    ("tpms.cd" . cd-surface)
+    ("tpms.gp" . gp-surface)
+    ("tpms.gp2" . gp2-surface)
+    ("tpms.dp" . dp-surface)
+    ("tpms.k" . k-surface)
+    ("tpms.cs" . cs-surface)
+    ("tpms.y" . y-surface)
+    ("tpms.pmy" . pmy-surface)
+    ("tpms.cpmy)" . cpmy-surface)
+    ("tpms.ci2yss" . c-i2-y**-surface)
+    ("tpms.w" . w-surface)
+    ("tpms.qs" . q*-surface)
+    ("tpms.cg" . cg-surface)
+    ("tpms.slottedp" . slotted-p)))
 
 ;;; Unary on SDF and no extra argument.
 (defvar *sdf-nilary-operations*
-  `(("negate" . negate)))
+  `(("complement" . complement)))
 
 ;;; Unary on SDF and single extra argument.
 (defvar *sdf-unary-operations*
-  `(("dilate" . dilate)
-    ("erode" . erode)
+  `(("offset" . offset)
     ("shell" . shell)
-    ("translate" . translate)
+    ("move" . move)
     ("scale" . scale)
     ("rotate" . rotate)
+    ("orient" . orient)
     ;; ("equation" . equation)
     ))
 
@@ -1854,54 +1942,67 @@ difference."
            (add-scalar (number scalar)
              (typecase number
                (number (+ number scalar))
-               ;; FIXME Is this in the right direction if the SDF is
-               ;; negated?
                (list (list (first number)
                            (+ (second number) scalar)))
                (t number)))
            (sub-scalar (number scalar)
              (add-scalar number (- scalar)))
-           ;; FIXME Does this make sense for a negated SDF?
            (mul-scalar (number scalar)
              (typecase number
                (number (* number scalar))
                (list (list (first number)
                            (* (second number) scalar)))
                (t number)))
-           (negate-lower (number)
+           (complement-lower (number)
              (typecase number
                (number (list :-infinity number))
                (list (second number))
                (t number)))
-           (negate-upper (number)
+           (complement-upper (number)
              (typecase number
                (number (list :+infinity number))
                (list (second number))
                (t number)))
-           ;; TODO Name it complement?
-           (negate (a)
-             (vector (negate-lower (aref a 0))
-                     (negate-lower (aref a 1))
-                     (negate-lower (aref a 2))
-                     (negate-upper (aref a 3))
-                     (negate-upper (aref a 4))
-                     (negate-upper (aref a 5))))
+           (complement (a)
+             (vector (complement-lower (aref a 0))
+                     (complement-lower (aref a 1))
+                     (complement-lower (aref a 2))
+                     (complement-upper (aref a 3))
+                     (complement-upper (aref a 4))
+                     (complement-upper (aref a 5))))
+           (min/boolean (a b)
+             (if (and (listp a) (listp b))
+                 (list (min* (first a) (first b))
+                       (max (second a) (second b)))
+                 (min* a b)))
+           (max/boolean (a b)
+             (if (and (listp a) (listp b))
+                 (list (max* (first a) (first b))
+                       (min (second a) (second b)))
+                 (max* a b)))
+           ;; FIXME For union and intersection, I think we need to do
+           ;; one for the num, and the inverse for the possible
+           ;; infinity.
+           ;; E.g., for intersection, need to intersect the infs and
+           ;; union the underlying nums.
+           ;; But the idea being mainly if both are complemented.
+           ;; Otherwise I think it might be correct already.
            (union* (a b)
-             (vector (min* (aref a 0) (aref b 0))
-                     (min* (aref a 1) (aref b 1))
-                     (min* (aref a 2) (aref b 2))
-                     (max* (aref a 3) (aref b 3))
-                     (max* (aref a 4) (aref b 4))
-                     (max* (aref a 5) (aref b 5))))
+             (vector (min/boolean (aref a 0) (aref b 0))
+                     (min/boolean (aref a 1) (aref b 1))
+                     (min/boolean (aref a 2) (aref b 2))
+                     (max/boolean (aref a 3) (aref b 3))
+                     (max/boolean (aref a 4) (aref b 4))
+                     (max/boolean (aref a 5) (aref b 5))))
            (intersection* (a b)
-             (vector (max* (aref a 0) (aref b 0))
-                     (max* (aref a 1) (aref b 1))
-                     (max* (aref a 2) (aref b 2))
-                     (min* (aref a 3) (aref b 3))
-                     (min* (aref a 4) (aref b 4))
-                     (min* (aref a 5) (aref b 5))))
+             (vector (max/boolean (aref a 0) (aref b 0))
+                     (max/boolean (aref a 1) (aref b 1))
+                     (max/boolean (aref a 2) (aref b 2))
+                     (min/boolean (aref a 3) (aref b 3))
+                     (min/boolean (aref a 4) (aref b 4))
+                     (min/boolean (aref a 5) (aref b 5))))
            (difference (a b)
-             (intersection* a (negate b)))
+             (intersection* a (complement b)))
            ;; FIXME Is this correct?
            ;; For the scalar change, but also, and more importantly, for
            ;; infinities.
@@ -1912,7 +2013,7 @@ difference."
                      (add-scalar (aref a 3) (/ thickness 2))
                      (add-scalar (aref a 4) (/ thickness 2))
                      (add-scalar (aref a 5) (/ thickness 2))))
-           (translate (a offset)
+           (move (a offset)
              (vector (add-scalar (aref a 0) (aref offset 0))
                      (add-scalar (aref a 1) (aref offset 1))
                      (add-scalar (aref a 2) (aref offset 2))
@@ -1922,28 +2023,37 @@ difference."
            ;; FIXME The SDF scale operation multiplies the result of the
            ;; SDF.
            ;; Do I need to do that here?
+           ;;
+           ;; bauble.studio/help mentions that its scale distorts the
+           ;; smallest component of the vector.
+           ;; So maybe I should change it here too.
            (scale (a factor)
-             (vector (mul-scalar (aref a 0) (aref factor 0))
-                     (mul-scalar (aref a 1) (aref factor 1))
-                     (mul-scalar (aref a 2) (aref factor 2))
-                     (mul-scalar (aref a 3) (aref factor 0))
-                     (mul-scalar (aref a 4) (aref factor 1))
-                     (mul-scalar (aref a 5) (aref factor 2))))
-           ;; FIXME Does not accept infinities.
-           ;; Just means you need to box the cylinder first.
-           (rotate-point (point angle axis)
+             (if (vectorp factor)
+                 (vector (mul-scalar (aref a 0) (aref factor 0))
+                         (mul-scalar (aref a 1) (aref factor 1))
+                         (mul-scalar (aref a 2) (aref factor 2))
+                         (mul-scalar (aref a 3) (aref factor 0))
+                         (mul-scalar (aref a 4) (aref factor 1))
+                         (mul-scalar (aref a 5) (aref factor 2)))
+                 (vector (mul-scalar (aref a 0) factor)
+                         (mul-scalar (aref a 1) factor)
+                         (mul-scalar (aref a 2) factor)
+                         (mul-scalar (aref a 3) factor)
+                         (mul-scalar (aref a 4) factor)
+                         (mul-scalar (aref a 5) factor))))
+           (rotate-point (point axis angle)
              (let* ((x (aref point 0))
                     (y (aref point 1))
                     (z (aref point 2))
-                    (c (cos angle))
-                    (1-c (- 1 c))
-                    (s (sin angle))
                     (axis-norm (hypot (aref axis 0)
                                       (aref axis 1)
                                       (aref axis 2)))
                     (u (/ (aref axis 0) axis-norm))
                     (v (/ (aref axis 1) axis-norm))
                     (w (/ (aref axis 2) axis-norm))
+                    (c (cos angle))
+                    (1-c (- 1 c))
+                    (s (sin angle))
                     (uv-uvc (* u v 1-c))
                     (vw-vwc (* v w 1-c))
                     (wu-wuc (* w u 1-c))
@@ -1953,31 +2063,156 @@ difference."
                (vector (+ (* x (+ c (* u u 1-c))) (* y (- uv-uvc ws)) (* z (+ wu-wuc vs)))
                        (+ (* y (+ c (* v v 1-c))) (* x (+ uv-uvc ws)) (* z (- vw-vwc us)))
                        (+ (* z (+ c (* w w 1-c))) (* x (- wu-wuc vs)) (* y (+ vw-vwc us))))))
-           ;; FIXME Is this correct for negated SDFs?
-           (rotate (a angle axis)
-             (let* ((lower (rotate-point (subseq a 0 3) angle axis))
-                    (upper (rotate-point (subseq a 3) angle axis))
-                    (l0 (aref lower 0))
-                    (l1 (aref lower 1))
-                    (l2 (aref lower 2))
-                    (u0 (aref upper 0))
-                    (u1 (aref upper 1))
-                    (u2 (aref upper 2)))
-               (vector (min l0 u0)
-                       (min l1 u1)
-                       (min l2 u2)
-                       (max l0 u0)
-                       (max l1 u1)
-                       (max l2 u2))))
+           (rotate-point/x (point angle)
+             (let* ((x (aref point 0))
+                    (y (aref point 1))
+                    (z (aref point 2))
+                    (c (cos angle))
+                    (s (sin angle)))
+               (vector x
+                       (+ (* y c) (* z (- s)))
+                       (+ (* z c) (* y (+ s))))))
+           (rotate-point/y (point angle)
+             (let* ((x (aref point 0))
+                    (y (aref point 1))
+                    (z (aref point 2))
+                    (c (cos angle))
+                    (s (sin angle)))
+               (vector (+ (* x c) (* z (+ s)))
+                       y
+                       (+ (* z c) (* x (- s))))))
+           (rotate-point/z (point angle)
+             (let* ((x (aref point 0))
+                    (y (aref point 1))
+                    (z (aref point 2))
+                    (c (cos angle))
+                    (s (sin angle)))
+               (vector (+ (* x c) (* y (- s)))
+                       (+ (* y c) (* x (+ s)))
+                       z)))
+           (min/rotate (initial-lower initial-upper number &rest numbers)
+             (let ((min (reduce #'min numbers :initial-value number)))
+               (if (or (listp initial-lower) (listp initial-upper))
+                   (list :-infinity min) min)))
+           (max/rotate (initial-lower initial-upper number &rest numbers)
+             (let ((max (reduce #'max numbers :initial-value number)))
+               (if (or (listp initial-lower) (listp initial-upper))
+                   (list :+infinity max) max)))
+           (rotate (a axis angle)
+             ;; Checking if the angle is a multiple of pi/2 is risky,
+             ;; and anyway the result will most likely be boxed at the
+             ;; end.
+             ;; But we are already checking for 0, maybe a threshold a
+             ;; few times the appropriate FLOAT-EPSILON would be
+             ;; sufficient.
+             ;;
+             ;; If we do that, then we could also store the rotation of
+             ;; an infinity or complemented bounding box, and if the
+             ;; final rotation (after several rotations) ends up being a
+             ;; multiple of pi/2 we could compute it.
+             (when (every #'zerop axis)
+               (error "Cannot rotate about the zero vector."))
+             (when (zerop angle)
+               (return-from rotate a))
+             (let ((x-axis-p (and (zerop (aref axis 1)) (zerop (aref axis 2))))
+                   (y-axis-p (and (zerop (aref axis 0)) (zerop (aref axis 2))))
+                   (z-axis-p (and (zerop (aref axis 0)) (zerop (aref axis 1)))))
+               (cond
+                 ((some #'keywordp a)
+                  (cond
+                    (x-axis-p (vector (aref a 0) :-infinity :-infinity (aref a 3) :+infinity :+infinity))
+                    (y-axis-p (vector :-infinity (aref a 1) :-infinity :+infinity (aref a 4) :+infinity))
+                    (z-axis-p (vector :-infinity :-infinity (aref a 2) :+infinity :+infinity (aref a 5)))
+                    (t (vector :-infinity :-infinity :-infinity :+infinity :+infinity :+infinity))))
+                 (t
+                  (let* ((l (map 'vector (lambda (x) (if (listp x) (second x) x)) (subseq a 0 3)))
+                         (u (map 'vector (lambda (x) (if (listp x) (second x) x)) (subseq a 3)))
+                         (p0 l)
+                         (p1 (vector (aref u 0) (aref l 1) (aref l 2)))
+                         (p2 (vector (aref l 0) (aref u 1) (aref l 2)))
+                         (p3 (vector (aref u 0) (aref u 1) (aref l 2)))
+                         (p4 (vector (aref l 0) (aref l 1) (aref u 2)))
+                         (p5 (vector (aref u 0) (aref l 1) (aref u 2)))
+                         (p6 (vector (aref l 0) (aref u 1) (aref u 2)))
+                         (p7 u))
+                    (cond
+                      (x-axis-p
+                       (let ((p0 (rotate-point/x p0 angle))
+                             (p1 (rotate-point/x p1 angle))
+                             (p2 (rotate-point/x p2 angle))
+                             (p3 (rotate-point/x p3 angle))
+                             (p4 (rotate-point/x p4 angle))
+                             (p5 (rotate-point/x p5 angle))
+                             (p6 (rotate-point/x p6 angle))
+                             (p7 (rotate-point/x p7 angle)))
+                         (vector (aref a 0)
+                                 (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                                 (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
+                                 (aref a 3)
+                                 (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                                 (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2)))))
+                      (y-axis-p
+                       (let ((p0 (rotate-point/y p0 angle))
+                             (p1 (rotate-point/y p1 angle))
+                             (p2 (rotate-point/y p2 angle))
+                             (p3 (rotate-point/y p3 angle))
+                             (p4 (rotate-point/y p4 angle))
+                             (p5 (rotate-point/y p5 angle))
+                             (p6 (rotate-point/y p6 angle))
+                             (p7 (rotate-point/y p7 angle)))
+                         (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                                 (aref a 1)
+                                 (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
+                                 (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                                 (aref a 4)
+                                 (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2)))))
+                      (z-axis-p
+                       (let ((p0 (rotate-point/z p0 angle))
+                             (p1 (rotate-point/z p1 angle))
+                             (p2 (rotate-point/z p2 angle))
+                             (p3 (rotate-point/z p3 angle))
+                             (p4 (rotate-point/z p4 angle))
+                             (p5 (rotate-point/z p5 angle))
+                             (p6 (rotate-point/z p6 angle))
+                             (p7 (rotate-point/z p7 angle)))
+                         (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                                 (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                                 (aref a 2)
+                                 (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                                 (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                                 (aref a 5))))
+                      (t
+                       (let ((p0 (rotate-point p0 axis angle))
+                             (p1 (rotate-point p1 axis angle))
+                             (p2 (rotate-point p2 axis angle))
+                             (p3 (rotate-point p3 axis angle))
+                             (p4 (rotate-point p4 axis angle))
+                             (p5 (rotate-point p5 axis angle))
+                             (p6 (rotate-point p6 axis angle))
+                             (p7 (rotate-point p7 axis angle)))
+                         (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                                 (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                                 (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
+                                 (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                                 (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                                 (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2)))))))))))
+           (orient (a axis)
+             (when (every #'zerop axis)
+               (error "Cannot orient along the zero vector."))
+             (rotate a
+                     (multiple-value-bind (u v w)
+                         (cross/orient (aref axis 0) (aref axis 1) (aref axis 2))
+                       (make-array 3 :initial-contents (list u v w)))
+                     (angle-between/orient (aref axis 0) (aref axis 1) (aref axis 2))))
            (recur (operation)
              (cond
                ((vectorp operation)
                 operation)
                (t
                 (ecase (first operation)
-                  (negate
+                  (complement
                    (assert (null (rest (rest operation))))
-                   (negate (recur (second operation))))
+                   (complement (recur (second operation))))
                   (union
                    (reduce #'union* (mapcar #'recur (rest operation))))
                   (intersection
@@ -1986,7 +2221,7 @@ difference."
                    (reduce #'difference (mapcar #'recur (rest operation))))
                   ;; FIXME This should actually change it sometimes.
                   ;; E.g., sphere changes the radius.
-                  ((dilate erode)
+                  (offset
                    (let ((offset (third operation)))
                      (declare (ignore offset))
                      (assert (null (rest (rest (rest operation)))))
@@ -1996,23 +2231,28 @@ difference."
                      (assert (not (null thickness)))
                      (assert (null (rest (rest (rest operation)))))
                      (shell (recur (second operation)) thickness)))
-                  (translate
+                  (move
                    (let ((offset (third operation)))
                      (assert (not (null offset)))
                      (assert (null (rest (rest (rest operation)))))
-                     (translate (recur (second operation)) offset)))
+                     (move (recur (second operation)) offset)))
                   (scale
                    (let ((factor (third operation)))
                      (assert (not (null factor)))
                      (assert (null (rest (rest (rest operation)))))
                      (scale (recur (second operation)) factor)))
                   (rotate
-                   (let ((angle (third operation))
-                         (axis (fourth operation)))
-                     (assert (not (null angle)))
+                   (let ((axis (third operation))
+                         (angle (fourth operation)))
                      (assert (not (null axis)))
+                     (assert (not (null angle)))
                      (assert (null (rest (rest (rest (rest operation))))))
-                     (rotate (recur (second operation)) angle axis))))))))
+                     (rotate (recur (second operation)) axis angle)))
+                  (orient
+                   (let ((axis (third operation)))
+                     (assert (not (null axis)))
+                     (assert (null (rest (rest (rest operation)))))
+                     (orient (recur (second operation)) axis))))))))
     (let ((result (recur operation)))
       (assert (= 6 (length result)))
       (loop for number across result do
@@ -2031,18 +2271,27 @@ difference."
   ;; remaining shape.
   ;; If any infinity (that is valid) is present, then need to rely on -b.
   (evaluate-bounding-box `(intersection #(1 :-infinity 1 3 3 3) #(2 2 1 3 :+infinity 3)))
-  (evaluate-bounding-box `(negate (union #(1 :-infinity 1 3 3 3) #(2 2 1 3 :+infinity 3))))
+  (evaluate-bounding-box `(complement (union #(1 :-infinity 1 3 3 3) #(2 2 1 3 :+infinity 3))))
   (evaluate-bounding-box `(union #(1 :-infinity 1 3 3 3) #(2 2 1 3 :+infinity 3)))
-  (evaluate-bounding-box `(negate #(0 0 0 1 1 1)))
-  ;; FIXME This one is wrong.
-  ;; It's essentially a union.
-  (evaluate-bounding-box `(negate (intersection (negate #(2 2 2 3 3 3)) (negate #(0 0 0 1 1 1)))))
+  (evaluate-bounding-box `(complement #(0 0 0 1 1 1)))
+  (evaluate-bounding-box `(complement (intersection (complement #(2 2 2 3 3 3)) (complement #(0 0 0 1 1 1))))) ; GOOD, result should be a union
+  (evaluate-bounding-box `(complement (intersection (complement #(2 2 2 3 3 3)) #(0 0 0 1 1 1)))) ; GOOD
+  (evaluate-bounding-box `(intersection (complement #(2 2 2 3 3 3)) (complement #(0 0 0 1 1 1))))
   (evaluate-bounding-box `(union #(2 2 2 3 3 3) #(0 0 0 1 1 1)))
+  (evaluate-bounding-box `(complement (union (complement #(2 2 2 3 3 3)) (complement #(0 0 0 1 1 1))))) ; GOOD, result should be empty
+  (evaluate-bounding-box `(union (complement #(2 2 2 3 3 3)) (complement #(0 0 0 1 1 1))))
   (evaluate-bounding-box `(intersection #(2 2 2 3 3 3) #(0 0 0 1 1 1)))
-  (evaluate-bounding-box `(negate (negate #(0 0 0 1 1 1))))
-  (evaluate-bounding-box `(scale (translate #(0 0 0 1 1 1) #(1 2 3)) #(2 2 2)))
-  ;; FIXME Rotations
-  (evaluate-bounding-box `(rotate #(0 0 0 1 1 1) ,pi #(0 0 1))))
+  (evaluate-bounding-box `(complement (complement #(0 0 0 1 1 1))))
+  (evaluate-bounding-box `(scale (move #(0 0 0 1 1 1) #(1 2 3)) #(2 2 2)))
+  ;; Rotations
+  (evaluate-bounding-box `(rotate #(0 0 0 1 1 1) #(0 0 1) ,pi))
+  (evaluate-bounding-box `(rotate #(0 :-infinity 0 1 :+infinity 1) #(3 0 0) 2.34))
+  (evaluate-bounding-box `(rotate #(-1 -1 -1 1 1 1) #(3 0 0) ,(/ pi 4)))
+  (evaluate-bounding-box `(complement (rotate (complement #(-1 -1 -1 1 1 1)) #(3 0 0) ,(/ pi 4))))
+
+  (evaluate-bounding-box `(orient #(0 0 0 1 1 1) #(0 0 1)))
+
+  nil)
 
 ;;; The DSL is something like:
 ;;;
@@ -2142,38 +2391,45 @@ difference."
                           (list op a b))
                         bboxes)))
               (return)))
-          (when (let ((ext (string-downcase (pathname-type arg))))
-                  (or (equal ext "obj")
-                      (equal ext "off")
-                      (equal ext "ply")
-                      (equal ext "stl")))
-            (let ((mesh (serdes:deserialize (pathname arg))))
-              (push (proximity:distance-function mesh) sdfs)
+          (when (equal arg "equation")
+            (let ((arg (consume)))
+              (when (null arg)
+                (error "Equation operation is missing its argument."))
+              (push (equation arg) sdfs)
               (push arg sdfs-list)
-              (when (null explicit-bbox)
-                (push (mesh:bounds mesh) bboxes)))
+              ;; Do not bother trying to detect the bounding box of an
+              ;; arbitrary equation.
+              (push #(:-infinity :-infinity :-infinity
+                      :+infinity :+infinity :+infinity)
+                    bboxes))
             (return))
-          (handler-case (progn (push (equation arg) sdfs)
-                               (push arg sdfs-list)
-                               ;; Do not bother trying to detect the
-                               ;; bounding box of an arbitrary equation.
-                               (push #(:-infinity :-infinity :-infinity
-                                       :+infinity :+infinity :+infinity)
-                                     bboxes))
-            (error ()
-              (error "Argument ~S is indeterminate." arg)))))
-      (values (if (rest sdfs)
-                  (eval `(make-sdf (intersection ,@(reverse sdfs))))
-                  (eval `(make-sdf ,(first sdfs))))
+          (when (equal arg "file")
+            (let ((arg (consume)))
+              (when (null arg)
+                (error "File operation is missing its argument."))
+              (let ((type (pathname-type arg)))
+                (cond ((null type)
+                       (error "Format of mesh ~S is undetermined." arg))
+                      ((let ((ext (string-downcase (pathname-type arg))))
+                         (not (or (equal ext "obj")
+                                  (equal ext "off")
+                                  (equal ext "ply")
+                                  (equal ext "stl"))))
+                       (error "Format of mesh ~S is unsupported." arg))))
+              (let ((mesh (serdes:deserialize (pathname arg))))
+                (push (proximity:distance-function mesh) sdfs)
+                (push arg sdfs-list)
+                (when (null explicit-bbox)
+                  (push (mesh:bounds mesh) bboxes))))
+            (return))
+          (error "Argument ~S is indeterminate." arg)))
+      (unless (endp (rest sdfs))
+        (error "Stack left with ~D SDFs." (length sdfs)))
+      (values (eval `(make-sdf ,(first sdfs)))
               (if (null explicit-bbox)
-                  (evaluate-bounding-box
-                   (if (rest bboxes)
-                       `(intersection ,@(reverse bboxes))
-                       (first bboxes)))
+                  (evaluate-bounding-box (first bboxes))
                   explicit-bbox)
-              (if (rest sdfs-list)
-                  `(intersection ,@(reverse sdfs-list))
-                  (first sdfs-list))))))
+              (first sdfs-list)))))
 
 ;;; FIXME Name it compile-sdf I guess.
 ;;; FIXME Should generate-sdf really return the boxes?
@@ -2191,10 +2447,10 @@ difference."
   (disassemble (generate-sdf '("gyroid" "box")))
   (generate-sdf '("box"))
   (disassemble (generate-sdf '("box" "gyroid")))
-  (generate-sdf '("d" "box" "translate" "1,2,3" "intersection"))
+  (generate-sdf '("d" "box" "move" "1,2,3" "intersection"))
   (generate-sdf '("/home/paul/polymtl/scratch/cesogen/bunny.stl"))
   ;; FIXME fails
-  (generate-sdf '("d" "gyroid" "translate" "1,1,1" "intersection" "rotate" "1.2" "1,0,0")))
+  (generate-sdf '("d" "gyroid" "move" "1,1,1" "intersection" "rotate" "1,0,0" "1.2")))
 
 ;;; the problem is we have extended it by one, no?
 ;;; but wait, I put random values there anyway...
@@ -2298,7 +2554,7 @@ difference."
 #+(or)
 (serdes:serialize
  (contour (make-uniform-mesh #(0 0 0 1 1 1) :dimensions #(40 40 40))
-          (generate-sdf '("d" "gyroid" "translate" "1,1,1" "intersection" "rotate" "1.2" "1,0,0")))
+          (generate-sdf '("d" "gyroid" "move" "1,1,1" "intersection" "rotate" "1,0,0" "1.2")))
  #p"/home/paul/polymtl/phd/cesogen/out.stl")
 
 #+(or)

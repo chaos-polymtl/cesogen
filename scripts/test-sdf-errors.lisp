@@ -284,7 +284,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
    (mesh:make-uniform-mesh (mesh:bounds (examples:bunny)) :dimensions #(100 100 100))
    (list
     (examples:bunny-function)
-    (f:translate (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0))
+    (f:move (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0))
     (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
     (f:scale (f:dilate #'f:p-surface 0.3d0) #(25 25 25)))))
 
@@ -526,7 +526,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 
 (defvar *bunny-experiment-sdfs*
   (list (examples:bunny-function)
-        (f:translate (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0))
+        (f:move (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0))
         (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
         (f:scale (f:dilate #'f:p-surface 0.3d0) #(25 25 25))))
 
@@ -705,7 +705,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (compute-combinations
    (mesh:make-uniform-mesh (mesh:bounds (examples:bunny)) :dimensions #(100 100 100))
    (list (examples:bunny-function)
-         (f:translate (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0))
+         (f:move (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0))
          (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
          ;; (f:scale (f:dilate #'f:p-surface 0.3d0) #(25 25 25))
          )))
@@ -770,7 +770,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 
 ;;;** Debugging SDF combinations
 
-(defvar *bunny-sphere* (f:translate (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0)))
+(defvar *bunny-sphere* (f:move (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0)))
 (defvar *bunny-gyroid* (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100)))
 (defvar *bunny-p-surface* (f:scale (f:dilate #'f:p-surface 0.3d0) #(25 25 25)))
 
@@ -940,17 +940,17 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                                :spacing (vector 0.05d0 0.05d0 0.05d0))
     (cesogen:make-sdf
      (cesogen:intersection
-      (cesogen:negate
-       (cesogen:translate
+      (cesogen:complement
+       (cesogen:move
         (cesogen:rotate
          (cesogen:scale #'cesogen:cylinder #(0.5d0 0.5d0 0.5d0))
-         (/ pi 2) #(0d0 1d0 0d0))
+         #(0d0 1d0 0d0) (/ pi 2))
         #(0d0 -1d0 0d0)))
-      (cesogen:negate
-       (cesogen:translate
+      (cesogen:complement
+       (cesogen:move
         (cesogen:rotate
          (cesogen:scale #'cesogen:cylinder #(0.5d0 0.5d0 0.5d0))
-         (/ pi 2) #(0d0 1d0 0d0))
+         #(0d0 1d0 0d0) (/ pi 2))
         #(0d0 1d0 0d0))))))
    pathname)
   (f3d:render pathname
