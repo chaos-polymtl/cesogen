@@ -212,46 +212,6 @@ If they're missing or NIL, the operations are skipped."
 
 ;;; HERE
 
-(defmacro cross (x1 y1 z1 x2 y2 z2)
-  "Return (X1, Y1, Z1) cross (X2, Y2, Z2) as multiple values."
-  (a:once-only (x1 y1 z1 x2 y2 z2)
-    `(values (- (* ,y1 ,z2) (* ,z1 ,y2))
-             (- (* ,z1 ,x2) (* ,x1 ,z2))
-             (- (* ,x1 ,y2) (* ,y1 ,x2)))))
-
-(defmacro cross/orient (x y z)
-  "Return (X, Y, Z) cross (0, 0, 1) as multiple values."
-  (let ((x-var (gensym (string 'x)))
-        (y-var (gensym (string 'y)))
-        (z-var (gensym (string 'z))))
-    `(let ((,x-var ,x)
-           (,y-var ,y)
-           (,z-var ,z))
-       (declare (ignore ,z-var))
-       (values (- ,y-var) (- ,x-var) 0))))
-
-(defmacro angle-between (x1 y1 z1 x2 y2 z2)
-  "Return the angle between (X1, Y1, Z1) and (X2, Y2, Z2)."
-  (a:once-only (x1 y1 z1 x2 y2 z2)
-    `(acos (/ (+ (* ,x1 ,x2) (* ,y1 ,y2) (* ,z1 ,z2))
-              (sqrt (* (+ (* ,x1 ,x1) (* ,y1 ,y1) (* ,z1 ,z1))
-                       (+ (* ,x2 ,x2) (* ,y2 ,y2) (* ,z2 ,z2))))))))
-
-(defmacro angle-between/orient (x y z)
-  "Return the angle between (X, Y, Z) and (0, 0, 1)."
-  (a:once-only (x y z)
-    `(acos (/ ,z (sqrt (+ (* ,x ,x) (* ,y ,y) (* ,z ,z)))))))
-
-;;; FIXME Macro or function too?
-;;; TODO Should probably use HYPOT here too.
-(defmacro cross-product-norm-squared (x1 y1 z1 x2 y2 z2)
-  "Return the squared norm of (X1, Y1, Z1) cross (X2, Y2, Z2)."
-  (a:once-only (x1 y1 z1 x2 y2 z2)
-    `(let ((u (- (* ,y1 ,z2) (* ,z1 ,y2)))
-           (v (- (* ,z1 ,x2) (* ,x1 ,z2)))
-           (w (- (* ,x1 ,y2) (* ,y1 ,x2))))
-       (+ (* u u) (* v v) (* w w)))))
-
 ;;;** Helpers
 
 ;;; The name HYPOT is less applicable to the n-ary Euclidean norm, but it
@@ -310,6 +270,200 @@ If they're missing or NIL, the operations are skipped."
                        ,(if (null xs) result
                             `(hypot ,result ,@xs))))))))))
 
+(declaim (inline cross))
+(defun cross (x1 y1 z1 x2 y2 z2)
+  "Return (X1, Y1, Z1) cross (X2, Y2, Z2) as multiple values."
+  (values (- (* y1 z2) (* z1 y2))
+          (- (* z1 x2) (* x1 z2))
+          (- (* x1 y2) (* y1 x2))))
+
+(declaim (inline cross/pz))
+(defun cross/pz (x y z)
+  "Return (X, Y, Z) cross (0, 0, 1) as multiple values."
+  (declare (ignore z))
+  (values y (- x) 0))
+
+(declaim (inline cross/zp))
+(defun cross/zp (x y z)
+  "Return (0, 0, 1) cross (X, Y, Z) as multiple values."
+  (declare (ignore z))
+  (values (- y) x 0))
+
+;;; TODO Should probably use HYPOT here too.
+(declaim (inline cross-norm-squared))
+(defun cross-norm-squared (x1 y1 z1 x2 y2 z2)
+  "Return the squared norm of (X1, Y1, Z1) cross (X2, Y2, Z2)."
+  (multiple-value-bind (u v w) (cross x1 y1 z1 x2 y2 z2)
+    (+ (* u u) (* v v) (* w w))))
+
+(declaim (inline angle-between))
+(defun angle-between (x1 y1 z1 x2 y2 z2)
+  "Return the angle between (X1, Y1, Z1) and (X2, Y2, Z2)."
+  (acos (the (float -1 1) (/ (+ (* x1 x2) (* y1 y2) (* z1 z2))
+                             (sqrt (* (+ (* x1 x1) (* y1 y1) (* z1 z1))
+                                      (+ (* x2 x2) (* y2 y2) (* z2 z2))))))))
+
+(declaim (inline angle-between/z))
+(defun angle-between/z (x y z)
+  "Return the angle between (X, Y, Z) and (0, 0, 1)."
+  (acos (the (float -1 1) (/ z (sqrt (+ (* x x) (* y y) (* z z)))))))
+
+(declaim (inline pmove))
+(defun pmove (x y z dx dy dz)
+  "Translate (X, Y, Z) by (DX, DY, DZ)."
+  (values (+ x dx) (+ y dy) (+ z dz)))
+
+;;; Still useful for the version with vector d.
+(declaim (inline pinvmove))
+(defun pinvmove (x y z dx dy dz)
+  "Translate (X, Y, Z) by (-DX, -DY, -DZ)."
+  (values (- x dx) (- y dy) (- z dz)))
+
+(declaim (inline pscale1))
+(defun pscale1 (x y z k)
+  "Scale (X, Y, Z) by K."
+  (values (* x k) (* y k) (* z k)))
+
+;;; (PSCALE1 X Y Z (/ K)) is not the same.
+(declaim (inline pinvscale1))
+(defun pinvscale1 (x y z k)
+  "Scale (X, Y, Z) by 1/K."
+  (values (/ x k) (/ y k) (/ z k)))
+
+(declaim (inline pscale3))
+(defun pscale3 (x y z kx ky kz)
+  "Scale (X, Y, Z) by (KX, KY, KZ)."
+  (values (* x kx) (* y ky) (* z kz)))
+
+(declaim (inline pinvscale3))
+(defun pinvscale3 (x y z kx ky kz)
+  "Scale (X, Y, Z) by (1/KX, 1/KY, 1/KZ)."
+  (values (/ x kx) (/ y ky) (/ z kz)))
+
+;;; Zero angles are checked before calling the PROTATE functions.
+
+;;; See section 3 of <http://scipp.ucsc.edu/~haber/ph216/rotation_12.pdf>
+;;; or section 9.2 of <https://hdl.handle.net/2134/18050> for the
+;;; derivation of the rotation matrix.
+(declaim (inline protate))
+(defun protate (x y z u v w angle)
+  "Rotate (X, Y, Z) about axis (U, V, W) by ANGLE."
+  (let* ((axis-norm (hypot u v w))
+         (u (/ u axis-norm))
+         (v (/ v axis-norm))
+         (w (/ w axis-norm))
+         (c (cos angle))
+         (s (sin angle))
+         (1-c (- 1 c))
+         (uv-uvc (* u v 1-c))
+         (vw-vwc (* v w 1-c))
+         (wu-wuc (* w u 1-c))
+         (us (* u s))
+         (vs (* v s))
+         (ws (* w s)))
+    (values (+ (* x (+ c (* u u 1-c))) (* y (- uv-uvc ws)) (* z (+ wu-wuc vs)))
+            (+ (* y (+ c (* v v 1-c))) (* x (+ uv-uvc ws)) (* z (- vw-vwc us)))
+            (+ (* z (+ c (* w w 1-c))) (* x (- wu-wuc vs)) (* y (+ vw-vwc us))))))
+
+(declaim (inline protate/x))
+(defun protate/x (x y z angle)
+  (let ((c (cos angle))
+        (s (sin angle)))
+    (values x
+            (+ (* y c) (* z (- s)))
+            (+ (* z c) (* y (+ s))))))
+
+(declaim (inline protate/y))
+(defun protate/y (x y z angle)
+  (let ((c (cos angle))
+        (s (sin angle)))
+    (values (+ (* x c) (* z (+ s)))
+            y
+            (+ (* z c) (* x (- s))))))
+
+(declaim (inline protate/z))
+(defun protate/z (x y z angle)
+  (let ((c (cos angle))
+        (s (sin angle)))
+    (values (+ (* x c) (* y (- s)))
+            (+ (* y c) (* x (+ s)))
+            z)))
+
+(declaim (inline porient))
+(defun porient (x y z u v w)
+  "Orient (X, Y, Z) along axis (U, V, W)."
+  (let ((angle (angle-between/z u v w)))
+    (multiple-value-bind (u v w) (cross/zp u v w)
+      (protate x y z u v w angle))))
+
+(declaim (inline porient/+x))
+(defun porient/+x (x y z)
+  "Orient (X, Y, Z) along axis (+1, 0, 0)."
+  (values z y (- x)))
+
+(declaim (inline porient/-x))
+(defun porient/-x (x y z)
+  "Orient (X, Y, Z) along axis (-1, 0, 0)."
+  (values (- z) y x))
+
+(declaim (inline porient/+y))
+(defun porient/+y (x y z)
+  "Orient (X, Y, Z) along axis (0, +1, 0)."
+  (values x z (- y)))
+
+(declaim (inline porient/-y))
+(defun porient/-y (x y z)
+  "Orient (X, Y, Z) along axis (0, -1, 0)."
+  (values x (- z) y))
+
+(declaim (inline porient/+z))
+(defun porient/+z (x y z)
+  "Orient (X, Y, Z) along axis (0, 0, +1)."
+  (values x y z))
+
+(declaim (inline porient/-z))
+(defun porient/-z (x y z)
+  "Orient (X, Y, Z) along axis (0, 0, -1)."
+  (values x y (- z)))
+
+(defmacro expand-poperation-into (operation p &rest args)
+  (check-type operation symbol)
+  (check-type p symbol)
+  `(multiple-value-bind (x y z)
+       (,operation (aref ,p 0) (aref ,p 1) (aref ,p 2)
+                   ,@(loop for (kind arg) on args by #'cddr
+                           do (check-type kind (member :scalar :vector))
+                              (check-type arg symbol)
+                           if (eq kind :scalar)
+                             collect arg
+                           else
+                             nconc (list `(aref ,arg 0) `(aref ,arg 1) `(aref ,arg 2))))
+     (setf (aref ,p 0) x (aref ,p 1) y (aref ,p 2) z)))
+
+(defmacro define-poperation-into (name operation args)
+  `(progn
+     (declaim (inline ,name))
+     (defun ,name ,(remove-if #'keywordp args)
+       (expand-poperation-into ,operation ,@args))))
+
+(define-poperation-into pmove-into pmove (p :vector d))
+(define-poperation-into pinvmove-into pinvmove (p :vector d))
+(define-poperation-into pscale1-into pscale1 (p :scalar k))
+(define-poperation-into pinvscale1-into pinvscale1 (p :scalar k))
+(define-poperation-into pscale3-into pscale3 (p :vector k))
+(define-poperation-into pinvscale3-into pinvscale3 (p :vector k))
+(define-poperation-into protate-into protate (p :vector v :scalar angle))
+(define-poperation-into protate/x-into protate/x (p :scalar angle))
+(define-poperation-into protate/y-into protate/y (p :scalar angle))
+(define-poperation-into protate/z-into protate/z (p :scalar angle))
+(define-poperation-into porient-into porient (p :vector v))
+(define-poperation-into porient/+x-into porient/+x (p))
+(define-poperation-into porient/+y-into porient/+y (p))
+(define-poperation-into porient/+z-into porient/+z (p))
+(define-poperation-into porient/-x-into porient/-x (p))
+(define-poperation-into porient/-y-into porient/-y (p))
+(define-poperation-into porient/-z-into porient/-z (p))
+
 ;;;** Primitive shapes
 
 (defsection @primitive-shapes (:title "Primitive shapes")
@@ -349,7 +503,7 @@ The unit sphere is centered at the origin and has radius 1."
 The unit cylinder is centered at the origin, has radius 1 and its axis
 is the $z$ axis."
   (a:once-only (point)
-    `(- (sqrt (cross-product-norm-squared
+    `(- (sqrt (cross-norm-squared
                (aref ,point 0) (aref ,point 1) (aref ,point 2)
                0 0 1))
         1)))
@@ -378,7 +532,7 @@ is the $z$ axis."
                                  (declare #+sbcl (sb-ext:muffle-conditions sb-ext:compiler-note)
                                           (optimize speed)
                                           ((simple-array ,real-type (3)) point))
-                                 (- (sqrt (/ (cross-product-norm-squared
+                                 (- (sqrt (/ (cross-norm-squared
                                               (- (aref point 0) ,center-x)
                                               (- (aref point 1) ,center-y)
                                               (- (aref point 2) ,center-z)
@@ -408,13 +562,13 @@ The unit box's corners are (-1,-1,-1) and (1,1,1)."
 ;;;** Strut-based cellular solids
 
 (defmacro %x-strut (x y z)
-  `(cross-product-norm-squared ,x ,y ,z 1 0 0))
+  `(cross-norm-squared ,x ,y ,z 1 0 0))
 
 (defmacro %y-strut (x y z)
-  `(cross-product-norm-squared ,x ,y ,z 0 1 0))
+  `(cross-norm-squared ,x ,y ,z 0 1 0))
 
 (defmacro %z-strut (x y z)
-  `(cross-product-norm-squared ,x ,y ,z 0 0 1))
+  `(cross-norm-squared ,x ,y ,z 0 0 1))
 
 (defmacro %xy-struts (x y z)
   `(min (%x-strut ,x ,y ,z) (%y-strut ,x ,y ,z)))
@@ -426,10 +580,10 @@ The unit box's corners are (-1,-1,-1) and (1,1,1)."
   `(sqrt (%xyz-struts ,x ,y ,z)))
 
 (defmacro %bco (x y z)
-  `(min (cross-product-norm-squared ,x ,y ,z 1 1 1)
-        (cross-product-norm-squared ,x ,y ,z 1 1 -1)
-        (cross-product-norm-squared ,x ,y ,z 1 -1 1)
-        (cross-product-norm-squared ,x ,y ,z 1 -1 -1)))
+  `(min (cross-norm-squared ,x ,y ,z 1 1 1)
+        (cross-norm-squared ,x ,y ,z 1 1 -1)
+        (cross-norm-squared ,x ,y ,z 1 -1 1)
+        (cross-norm-squared ,x ,y ,z 1 -1 -1)))
 
 (define-function-and-compiler-macro bco (x y z)
   `(sqrt (/ (%bco ,x ,y ,z) 3)))
@@ -447,10 +601,10 @@ The unit box's corners are (-1,-1,-1) and (1,1,1)."
               (%xyz-struts ,x ,y ,z))))
 
 (defmacro %s-fco (x y z)
-  `(min (cross-product-norm-squared ,x ,y ,z 0 1 1)
-        (cross-product-norm-squared ,x ,y ,z 0 1 -1)
-        (cross-product-norm-squared ,x ,y ,z 1 0 1)
-        (cross-product-norm-squared ,x ,y ,z 1 0 -1)))
+  `(min (cross-norm-squared ,x ,y ,z 0 1 1)
+        (cross-norm-squared ,x ,y ,z 0 1 -1)
+        (cross-norm-squared ,x ,y ,z 1 0 1)
+        (cross-norm-squared ,x ,y ,z 1 0 -1)))
 
 (define-function-and-compiler-macro s-fco (x y z)
   `(sqrt (/ (%s-fco ,x ,y ,z) 2)))
@@ -461,8 +615,8 @@ The unit box's corners are (-1,-1,-1) and (1,1,1)."
 
 (defmacro %fco (x y z)
   `(min (%s-fco ,x ,y ,z)
-        (cross-product-norm-squared ,x ,y ,z 1 1 0)
-        (cross-product-norm-squared ,x ,y ,z 1 -1 0)))
+        (cross-norm-squared ,x ,y ,z 1 1 0)
+        (cross-norm-squared ,x ,y ,z 1 -1 0)))
 
 (define-function-and-compiler-macro fco (x y z)
   `(sqrt (/ (%fco ,x ,y ,z) 2)))
@@ -819,24 +973,19 @@ The unit cell is of size 1×1×1."
 
 ;;; TODO Describe the grammar of OPERATION.
 ;;; Use the IDENTITY operation to escape function calls from the DSL.
-;;; TODO Gensyms for popped arguments.
-;;; TODO Check that required arguments are provided.
+;;; Hmm, there might not be any grammar to describe anymore, except for
+;;; the IDENTITY thing.
 ;;;
-;;; XXX Need to evaluate all the arguments before creating the lambda,
-;;; otherwise they will get reevaluated each time.
-;;; For example, in
+;;; Orientations of specific SDFs could be detected, like for cylinders,
+;;; to make a more optimized SDF.
+;;; Could also optimize chained rotations, etc.
 ;;;
-;;;   (make-sdf (scale f (map 'vector #'+ #(1 2 3) #(4 5 6))))
-;;;
-;;; MAP will be called each time the SDF is evaluated, so while the
-;;; gensyms here are better than nothing, they are still wrong.
-;;; Furthermore, this will allow the rotate operation to check the axis
-;;; outside of the lambda.
-;;;
-;; Orientations of specific SDFs could be detected, like for cylinders,
-;; to make a more optimized SDF.
-;; Could also optimize chained rotations, etc.
-(defmacro make-sdf (operation)
+;;; In order to add the (SAFETY 0) declaration to the SDF, we would need
+;;; to explicitly CHECK-TYPE the input point rather than relying on the
+;;; declaration to signal an error.
+;;; The other arguments are checked, so it might be feasible.
+;;; Or, add the :OPTIMIZE keyword parameter.
+(defmacro expanding ((&key (scalar-type 'real)) &body body)
   "Return the SDF corresponding to OPERATION.
 
 ```cl-transcript
@@ -858,297 +1007,262 @@ The unit cell is of size 1×1×1."
           (funcall f #(1.5d0 0d0 0d0)))))
 ;;; => (-0.5d0 -1.0d0 -1.0d0 0.0d0 0.0d0)
 ```"
-  (let ((bindings nil)
-        (counter 0)
-        (point (gensym (string 'point))))
-    (labels ((recur (operation)
-               (destructuring-bind (operation arg1 . args)
-                   (if (consp operation) operation `(identity ,operation))
-                 (case operation
-                   (identity
-                    (when (null arg1)
-                      (error "NIL is not a function."))
-                    (unless (null args)
-                      (error "IDENTITY operation contains trailing arguments ~S." args))
-                    (cond
-                      ((and (consp arg1) (eq 'function (first arg1)))
-                       (destructuring-bind (arg1 . args) (rest arg1)
-                         (unless (null args)
-                           (error "FUNCTION operator contains trailing arguments ~S." args))
-                         `(,arg1 ,point)))
-                      (t
-                       (let ((var (gensym (if (symbolp arg1)
-                                              (string arg1)
-                                              (format nil "~A~A-" 'fn
-                                                      (prog1 counter
-                                                        (incf counter)))))))
-                         (push `(,var ,arg1) bindings)
-                         `(funcall ,var ,point)))))
-                   (function
-                    (unless (null args)
-                      (error "FUNCTION operator contains trailing arguments ~S." args))
-                    `(,arg1 ,point))
-                   (complement
-                    (when (null arg1)
-                      (error "NIL is not a function."))
-                    (unless (null args)
-                      (error "COMPLEMENT operation contains trailing arguments ~S." args))
-                    `(- ,(recur arg1)))
-                   (union
-                    `(min ,(recur arg1) ,@(mapcar #'recur args)))
-                   (intersection
-                    `(max ,(recur arg1) ,@(mapcar #'recur args)))
-                   (difference
-                    `(max ,(recur arg1) ,@(mapcar (lambda (operation)
-                                                    `(- ,(recur operation)))
-                                                  args)))
-                   (offset              ; morphological dilation
-                    (let ((offset (pop args)))
-                      (unless (null args)
-                        (error "OFFSET operation contains trailing arguments ~S." args))
-                      `(- ,(recur arg1) ,offset)))
-                   (shell
-                    (let ((thickness (pop args)))
-                      (unless (null args)
-                        (error "SHELL operation contains trailing arguments ~S." args))
-                      `(- (abs ,(recur arg1)) (/ ,thickness 2))))
-                   (move
-                    (let ((offset (pop args)))
-                      (unless (null args)
-                        (error "MOVE operation contains trailing arguments ~S." args))
-                      (let ((offset-var (gensym (string 'offset))))
-                        `(let* ((,offset-var ,offset)
-                                (,point (make-array 3 :element-type (array-element-type ,point)
-                                                      :initial-contents
-                                                      (list (- (aref ,point 0) (aref ,offset-var 0))
-                                                            (- (aref ,point 1) (aref ,offset-var 1))
-                                                            (- (aref ,point 2) (aref ,offset-var 2))))))
-                           ,(recur arg1)))))
-                   (scale
-                    (let ((factor (pop args)))
-                      (unless (null args)
-                        (error "SCALE operation contains trailing arguments ~S." args))
-                      (let ((factor-var (gensym (string 'factor))))
-                        `(let ((,factor-var ,factor))
-                           (if (vectorp ,factor)
-                               (let ((,point (make-array 3 :element-type (array-element-type ,point)
-                                                           :initial-contents
-                                                           (list (/ (aref ,point 0) (aref ,factor-var 0))
-                                                                 (/ (aref ,point 1) (aref ,factor-var 1))
-                                                                 (/ (aref ,point 2) (aref ,factor-var 2))))))
-                                 (* ,(recur arg1) (min (aref ,factor-var 0)
-                                                       (aref ,factor-var 1)
-                                                       (aref ,factor-var 2))))
-                               (let ((,point (make-array 3 :element-type (array-element-type ,point)
-                                                           :initial-contents
-                                                           (list (/ (aref ,point 0) ,factor-var)
-                                                                 (/ (aref ,point 1) ,factor-var)
-                                                                 (/ (aref ,point 2) ,factor-var)))))
-                                 (* ,(recur arg1) ,factor-var)))))))
-                   ;; See section 3 of <http://scipp.ucsc.edu/~haber/ph216/rotation_12.pdf>
-                   ;; or section 9.2 of <https://hdl.handle.net/2134/18050> for the
-                   ;; derivation of the rotation matrix.
-                   (rotate
-                    (let ((axis (pop args))
-                          (angle (pop args))) ; radians
-                      (unless (null args)
-                        (error "ROTATE operation contains trailing arguments ~S." args))
-                      (let ((axis-var (gensym (string 'axis)))
-                            (angle-var (gensym (string 'angle)))
-                            (axis-norm (gensym (string 'axis-norm)))
-                            (u (gensym (string 'u)))
-                            (v (gensym (string 'v)))
-                            (w (gensym (string 'w)))
-                            (c (gensym (string 'c)))
-                            (1-c (gensym (string '1-c)))
-                            (s (gensym (string 's)))
-                            (uv-uvc (gensym (string 'uv-uvc)))
-                            (vw-vwc (gensym (string 'vw-vwc)))
-                            (wu-wuc (gensym (string 'wu-wuc)))
-                            (us (gensym (string 'us)))
-                            (vs (gensym (string 'vs)))
-                            (ws (gensym (string 'ws))))
-                        (symbol-macrolet ((x `(aref ,point 0))
-                                          (y `(aref ,point 1))
-                                          (z `(aref ,point 2)))
-                          `(let ((,point (copy-seq ,point))
-                                 (,axis-var ,axis)
-                                 (,angle-var ,angle))
-                             (cond
-                               ((every #'zerop ,axis-var)
-                                (error "Cannot rotate about the zero vector."))
-                               ((zerop ,angle-var))
-                               ((and (zerop (aref ,axis-var 1)) (zerop (aref ,axis-var 2)))
-                                (let ((,c (cos ,angle-var))
-                                      (,s (sin ,angle-var)))
-                                  (psetf
-                                   ,y (+ (* ,y ,c) (* ,z (- ,s)))
-                                   ,z (+ (* ,z ,c) (* ,y (+ ,s))))))
-                               ((and (zerop (aref ,axis-var 0)) (zerop (aref ,axis-var 2)))
-                                (let* ((,c (cos ,angle-var))
-                                       (,s (sin ,angle-var)))
-                                  (psetf
-                                   ,x (+ (* ,x ,c) (* ,z (+ ,s)))
-                                   ,z (+ (* ,z ,c) (* ,x (- ,s))))))
-                               ((and (zerop (aref ,axis-var 0)) (zerop (aref ,axis-var 1)))
-                                (let* ((,c (cos ,angle-var))
-                                       (,s (sin ,angle-var)))
-                                  (psetf
-                                   ,x (+ (* ,x ,c) (* ,y (- ,s)))
-                                   ,y (+ (* ,y ,c) (* ,x (+ ,s))))))
+  (flet ((parse-args (operation required-args actual-args)
+           (loop with var = nil
+                 with actual-arg = nil
+                 for (kind required-arg) on required-args by #'cddr
+                 do (check-type kind (member :scalar :vector :scalar-or-vector))
+                    (check-type required-arg (and symbol (not null)))
+                 when (endp actual-args)
+                   do (error "~A operation requires ~A arguments." operation required-args)
+                 do (setf var (gensym (string required-arg))
+                          actual-arg (pop actual-args))
+                 collect var into vars
+                 collect `(,var ,actual-arg) into bindings
+                 collect `(check-type ,var ,(ecase kind
+                                              (:scalar 'real)
+                                              (:vector '(vector * 3))
+                                              (:scalar-or-vector '(or real (vector * 3)))))
+                   into type-checks
+                 finally (unless (endp actual-args)
+                           (error "~A operation contains trailing arguments ~S." operation actual-args))
+                         (return (values vars bindings type-checks)))))
+    (let ((bindings nil)
+          (type-checks nil)
+          (counter 0)
+          (point (gensym (string 'point))))
+      (macrolet ((with-args (operation vars args &body body)
+                   (let ((var-names (gensym (string 'var-names)))
+                         (local-bindings (gensym (string 'local-bindings)))
+                         (local-type-checks (gensym (string 'local-type-checks))))
+                     `(multiple-value-bind (,var-names ,local-bindings ,local-type-checks)
+                          (parse-args ,operation ',vars ,args)
+                        (destructuring-bind (,@(remove-if #'keywordp vars)) ,var-names
+                          (prog1 ,@body
+                            ;; Evaluate arguments following the SDF
+                            ;; after any arguments following inner SDFs.
+                            (loop for binding in ,local-bindings
+                                  do (push binding bindings))
+                            (loop for type-check in ,local-type-checks
+                                  do (push type-check type-checks))))))))
+        (labels ((mutating-p (operation)
+                   (destructuring-bind (operation function . args)
+                       (if (consp operation) operation `(identity ,operation))
+                     (declare (ignore args))
+                     (case operation
+                       ((identity function complement offset shell)
+                        (and (listp function) (mutating-p function)))
+                       ((union intersection difference) nil)
+                       ((move scale rotate orient) t)
+                       (t (error "SDF operation ~S is unknown." operation)))))
+                 (recur (operation)     ; has side effects from WITH-ARGS, so call only once per form
+                   (destructuring-bind (operation function . args)
+                       (if (consp operation) operation `(identity ,operation))
+                     (case operation
+                       (identity
+                        (when (null function)
+                          (error "NIL is not a function."))
+                        (with-args 'identity () args
+                          (cond
+                            ((and (consp function) (eq 'function (first function)))
+                             (destructuring-bind (function . args) (rest function)
+                               (unless (endp args)
+                                 (error "FUNCTION operator contains trailing arguments ~S." args))
+                               ``(,',function ,',point)))
+                            (t
+                             (let ((var (gensym (if (symbolp function)
+                                                    (string function)
+                                                    (format nil "~A~A-" 'fn
+                                                            (prog1 counter
+                                                              (incf counter)))))))
+                               (push `(,var ,function) bindings)
+                               ``(funcall ,,var ,',point))))))
+                       (function
+                        (when (null function)
+                          (error "NIL is not a function."))
+                        (with-args 'function () args
+                          ``(,',function ,',point)))
+                       (complement
+                        (with-args 'complement () args
+                          ``(- ,,(recur function))))
+                       (union
+                        ``(min (with-point (,',point ,,(mutating-p function))
+                                 ,,(recur function))
+                               ,,@(mapcar (lambda (operation)
+                                            ``(with-point (,',point ,,(mutating-p operation))
+                                                ,,(recur operation)))
+                                          args)))
+                       (intersection
+                        ``(max (with-point (,',point ,,(mutating-p function))
+                                 ,,(recur function))
+                               ,,@(mapcar (lambda (operation)
+                                            ``(with-point (,',point ,,(mutating-p operation))
+                                                ,,(recur operation)))
+                                          args)))
+                       (difference
+                        ``(max (with-point (,',point ,,(mutating-p function))
+                                 ,,(recur function))
+                               ,,@(mapcar (lambda (operation)
+                                            ``(with-point (,',point ,,(mutating-p operation))
+                                                (- ,,(recur operation))))
+                                          args)))
+                       (offset          ; morphological dilation
+                        (with-args 'offset (:scalar d) args
+                          ``(- ,,(recur function) ,,d)))
+                       (shell
+                        (with-args 'shell (:scalar d) args
+                          ``(- (abs ,,(recur function)) ,(/ ,d 2))))
+                       (move
+                        ;; Could constant-fold moving by 0, but it does not seem worth it.
+                        (with-args 'move (:vector d) args
+                          ``(progn
+                              (pinvmove-into ,',point ,,d)
+                              ,,(recur function))))
+                       (scale
+                        ;; Could constant-fold scaling by 1, but it does not seem worth it.
+                        (with-args 'scale (:scalar-or-vector k) args
+                          (let ((form (recur function)))
+                            `(if (vectorp ,k)
+                                 (cond ((every #'zerop ,k) (error "Cannot scale by 0."))
+                                       (t `(progn
+                                             (pinvscale3-into ,',point ,,k)
+                                             (* ,,form ,(min (aref ,k 0) (aref ,k 1) (aref ,k 2))))))
+                                 (cond ((zerop ,k) (error "Cannot scale by 0."))
+                                       (t `(progn
+                                             (pinvscale1-into ,',point ,,k)
+                                             (* ,,form ,,k))))))))
+                       (rotate
+                        (with-args 'rotate (:vector v :scalar angle) args ; angle in radians
+                          (let ((form (recur function))
+                                (vx `(aref ,v 0))
+                                (vy `(aref ,v 1))
+                                (vz `(aref ,v 2)))
+                            `(cond
+                               ((every #'zerop ,v) (error "Cannot rotate about the zero vector."))
+                               ((zerop ,angle) ,form)
                                (t
-                                (let* (;; The types of HYPOT's arguments are
-                                       ;; not declared because doing so would
-                                       ;; require examining the type of AXIS.
-                                       (,axis-norm (hypot (aref ,axis-var 0)
-                                                          (aref ,axis-var 1)
-                                                          (aref ,axis-var 2)))
-                                       (,u (/ (aref ,axis-var 0) ,axis-norm))
-                                       (,v (/ (aref ,axis-var 1) ,axis-norm))
-                                       (,w (/ (aref ,axis-var 2) ,axis-norm))
-                                       (,c (cos ,angle-var))
-                                       (,1-c (- 1 ,c))
-                                       (,s (sin ,angle-var))
-                                       (,uv-uvc (* ,u ,v ,1-c))
-                                       (,vw-vwc (* ,v ,w ,1-c))
-                                       (,wu-wuc (* ,w ,u ,1-c))
-                                       (,us (* ,u ,s))
-                                       (,vs (* ,v ,s))
-                                       (,ws (* ,w ,s)))
-                                  (psetf
-                                   ,x (+ (* ,x (+ ,c (* ,u ,u ,1-c))) (* ,y (- ,uv-uvc ,ws)) (* ,z (+ ,wu-wuc ,vs)))
-                                   ,y (+ (* ,y (+ ,c (* ,v ,v ,1-c))) (* ,x (+ ,uv-uvc ,ws)) (* ,z (- ,vw-vwc ,us)))
-                                   ,z (+ (* ,z (+ ,c (* ,w ,w ,1-c))) (* ,x (- ,wu-wuc ,vs)) (* ,y (+ ,vw-vwc ,us)))))))
-                             ,(recur arg1))))))
-                   (orient
-                    (let ((axis (pop args)))
-                      (unless (null args)
-                        (error "ORIENT operation contains trailing arguments ~S." args))
-                      (let ((axis-var (gensym (string 'axis))))
-                        `(let ((,axis-var ,axis))
-                           ,(recur `(rotate ,arg1
-                                            (multiple-value-bind (u v w)
-                                                (cross/orient (aref ,axis-var 0) (aref ,axis-var 1) (aref ,axis-var 2))
-                                              (make-array 3 :initial-contents (list u v w)))
-                                            (angle-between/orient (aref ,axis-var 0) (aref ,axis-var 1) (aref ,axis-var 2))))))))
-                   (t
-                    (error "SDF operation ~S is unknown." operation))))))
-      (let ((body (recur operation)))
-        `(let (,@(reverse bindings))
-           (lambda (,point)
-             ;; TODO: Make this configurable.
-             ;; And possibly safety 0.
-             (declare (optimize speed)
-                      ((simple-array double-float (3)) ,point))
-             ,body))))))
+                                ;; The angle needs to be negated for the inverse rotation.
+                                ;; Also, coerce it to ensure the transcendental functions return
+                                ;; the proper types.
+                                ;; Though SBCL seems to detect the proper types even without the coercion.
+                                ;; In the other operations, the arguments clearly undergo contagion.
+                                ,(let ((angle `(coerce (- ,angle) ,scalar-type)))
+                                   ``(progn
+                                       ,(cond
+                                          ((and (zerop ,vy) (zerop ,vz)) `(protate/x-into ,',point ,(* ,angle (signum ,vx))))
+                                          ((and (zerop ,vx) (zerop ,vz)) `(protate/y-into ,',point ,(* ,angle (signum ,vy))))
+                                          ((and (zerop ,vx) (zerop ,vy)) `(protate/z-into ,',point ,(* ,angle (signum ,vz))))
+                                          (t `(protate-into ,',point ,,v ,,angle)))
+                                       ,,form)))))))
+                       (orient
+                        (with-args 'rotate (:vector v) args
+                          (let ((form (recur function))
+                                (vx `(aref ,v 0))
+                                (vy `(aref ,v 1))
+                                (vz `(aref ,v 2)))
+                            `(cond
+                               ((every #'zerop ,v) (error "Cannot orient along the zero vector."))
+                               ((and (zerop ,vx) (zerop ,vy) (plusp ,vz)) ,form)
+                               (t
+                                `(progn
+                                   ,(cond
+                                      ((and (plusp ,vx) (zerop ,vy) (zerop ,vz)) `(porient/-x-into ,',point))
+                                      ((and (minusp ,vx) (zerop ,vy) (zerop ,vz)) `(porient/+x-into ,',point))
+                                      ((and (zerop ,vx) (plusp ,vy) (zerop ,vz)) `(porient/-y-into ,',point))
+                                      ((and (zerop ,vx) (minusp ,vy) (zerop ,vz)) `(porient/+y-into ,',point))
+                                      ((and (zerop ,vx) (zerop ,vy) (plusp ,vz)) `(porient/-z-into ,',point))
+                                      (t `(porient-into ,',point ,,v))) ; XXX negate?? pinvorient-into??
+                                   ,,form))))))
+                       (t
+                        (error "SDF operation ~S is unknown." operation))))))
+          (destructuring-bind (operation) body
+            (let ((form (recur operation)))
+              `(let (,@(reverse bindings))
+                 ,@(reverse type-checks)
+                 `(lambda (,',point)
+                    (declare (optimize speed)
+                             ((simple-array ,,scalar-type (3)) ,',point))
+                    (macrolet ((with-point ((point copy-p) &body body)
+                                 (if copy-p
+                                     `(let ((,point (copy-seq ,point)))
+                                        (declare (dynamic-extent ,point))
+                                        ,@body)
+                                     `(progn ,@body))))
+                      (with-point (,',point ,,(mutating-p operation))
+                        ,,form)))))))))))
+
+(defmacro compiling (args &body body)
+  `(values (compile nil (expanding ,args ,@body))))
+
+;;; Keep original name while I decide on COMPILE-SDF, COMPILE, or
+;;; something else.
+;;;
+;;; To silence warnings via DECLARE, would need to put the DECLARE form
+;;; into EXPAND-SDF's lambda.
+(defmacro make-sdf (operation)
+  `(let ((*error-output* (make-broadcast-stream)))
+     (values (compile nil (expanding (:scalar-type 'double-float) ,operation)))))
+
 
 ;;; TODO Mention which operations are inexact.
 
-(defun identity (f)
-  "Return F."
-  (make-sdf f))
+(defmacro define-foperation (name args docstring)
+  `(progn
+     (defun ,name ,args
+       ,@(if (null docstring) '() `(,docstring))
+       (make-sdf (,name ,@args)))
+     (define-compiler-macro ,name ,args
+       `(make-sdf (,',name ,,@args)))))
 
-(define-compiler-macro identity (f)
-  `(make-sdf (identity ,f)))
+(define-foperation identity (f) "Return F.")
+(define-foperation complement (f) "Return the complement of F.")
+(define-foperation offset (f d) "Return the morphological dilation of F by D.")
+(define-foperation shell (f d) "Return the shell of F of thickness D.")
+(define-foperation move (f d) "Return the translation of F by D.")
+(define-foperation scale (f k) "Return the scaling of F by K.")
+(define-foperation rotate (f v angle) "Return the rotation of F about axis V by ANGLE radians.")
+(define-foperation orient (f v) "Return the orientation of F along axis V.")
 
-(defun complement (f)
-  "Return the complement of F."
-  (make-sdf (complement f)))
-
-(define-compiler-macro complement (f)
-  `(make-sdf (complement (identity ,f))))
-
-(defun union (&rest fs)
-  "Return the approximate union of FS."
+(defun union (f1 &rest fs)
+  "Return the approximate union of F1 and FS."
   (declare (dynamic-extent fs))
-  (assert (not (null fs)))
-  (let ((f1 (pop fs)))
-    (if (null fs) f1
-        (let ((f2 (pop fs)))
-          (if (null fs) (make-sdf (union f1 f2))
-              (let ((f3 (pop fs)))
-                (if (null fs) (make-sdf (union f1 f2 f3))
-                    (apply #'union (make-sdf (union f1 f2 f3)) fs))))))))
+  (if (endp fs) f1
+      (let ((f2 (pop fs)))
+        (if (endp fs) (make-sdf (union f1 f2))
+            (let ((f3 (pop fs)))
+              (if (endp fs) (make-sdf (union f1 f2 f3))
+                  (apply #'union (make-sdf (union f1 f2 f3)) fs)))))))
 
-(define-compiler-macro union (&rest fs)
-  (assert (not (null fs)))
-  `(make-sdf (union ,@(loop for f in fs collect `(identity ,f)))))
+(define-compiler-macro union (f1 &rest fs)
+  `(make-sdf (union ,f1 ,@fs)))
 
-(defun intersection (&rest fs)
-  "Return the approximate intersection of FS."
+(defun intersection (f1 &rest fs)
+  "Return the approximate intersection of F1 and FS."
   (declare (dynamic-extent fs))
-  (assert (not (null fs)))
-  (let ((f1 (pop fs)))
-    (if (null fs) f1
-        (let ((f2 (pop fs)))
-          (if (null fs) (make-sdf (intersection f1 f2))
-              (let ((f3 (pop fs)))
-                (if (null fs) (make-sdf (intersection f1 f2 f3))
-                    (apply #'intersection (make-sdf (intersection f1 f2 f3)) fs))))))))
+  (if (endp fs) f1
+      (let ((f2 (pop fs)))
+        (if (endp fs) (make-sdf (intersection f1 f2))
+            (let ((f3 (pop fs)))
+              (if (endp fs) (make-sdf (intersection f1 f2 f3))
+                  (apply #'intersection (make-sdf (intersection f1 f2 f3)) fs)))))))
 
-(define-compiler-macro intersection (&rest fs)
-  (assert (not (null fs)))
-  `(make-sdf (intersection ,@(loop for f in fs collect `(identity ,f)))))
+(define-compiler-macro intersection (f1 &rest fs)
+  `(make-sdf (intersection ,f1 ,@fs)))
 
-(defun difference (&rest fs)
+(defun difference (f1 &rest fs)
   "Return the approximate difference of FS.
-Any FS beyond the first two are subtracted from the result of the first
+Any FS beyond the first are subtracted from the result of the first
 difference."
   (declare (dynamic-extent fs))
-  (assert (not (null fs)))
-  (let ((f1 (pop fs)))
-    (if (null fs) f1
-        (let ((f2 (pop fs)))
-          (if (null fs) (make-sdf (difference f1 f2))
-              (let ((f3 (pop fs)))
-                (if (null fs) (make-sdf (difference f1 f2 f3))
-                    (apply #'difference (make-sdf (difference f1 f2 f3)) fs))))))))
+  (if (endp fs) f1
+      (let ((f2 (pop fs)))
+        (if (endp fs) (make-sdf (difference f1 f2))
+            (let ((f3 (pop fs)))
+              (if (endp fs) (make-sdf (difference f1 f2 f3))
+                  (apply #'difference (make-sdf (difference f1 f2 f3)) fs)))))))
 
-(define-compiler-macro difference (&rest fs)
-  (assert (not (null fs)))
-  `(make-sdf (difference ,@(loop for f in fs collect `(identity ,f)))))
-
-(defun offset (f offset)
-  "Return the morphological dilation of F by OFFSET."
-  (make-sdf (offset f offset)))
-
-(define-compiler-macro offset (f offset)
-  `(make-sdf (offset (identity ,f) ,offset)))
-
-(defun shell (f thickness)
-  "Return the shell of F of THICKNESS."
-  (make-sdf (shell f thickness)))
-
-(define-compiler-macro shell (f thickness)
-  `(make-sdf (shell (identity ,f) ,thickness)))
-
-(defun move (f offset)
-  "Return the translation of F by OFFSET."
-  (make-sdf (move f offset)))
-
-(define-compiler-macro move (f offset)
-  `(make-sdf (move (identity ,f) ,offset)))
-
-(defun scale (f factor)
-  "Return the scaling of F by FACTOR."
-  (make-sdf (scale f factor)))
-
-(define-compiler-macro scale (f factor)
-  `(make-sdf (scale (identity ,f) ,factor)))
-
-(defun rotate (f axis angle)
-  "Return the rotation of F about AXIS by ANGLE radians."
-  (make-sdf (rotate f axis angle)))
-
-(define-compiler-macro rotate (f axis angle)
-  `(make-sdf (rotate (identity ,f) ,axis ,angle)))
-
-(defun orient (f axis)
-  "Return the orientation of F along AXIS."
-  (make-sdf (orient f axis)))
-
-(define-compiler-macro orient (f axis)
-  `(make-sdf (orient (identity ,f) ,axis)))
+(define-compiler-macro difference (f1 &rest fs)
+  `(make-sdf (difference ,f1 ,@fs)))
 
 ;;; PARSE-NUMBER returns two values: the parsed number or NIL if the
 ;;; number is invalid, and the index in STRING that it stopped parsing
@@ -2041,55 +2155,6 @@ difference."
                          (mul-scalar (aref a 3) factor)
                          (mul-scalar (aref a 4) factor)
                          (mul-scalar (aref a 5) factor))))
-           (rotate-point (point axis angle)
-             (let* ((x (aref point 0))
-                    (y (aref point 1))
-                    (z (aref point 2))
-                    (axis-norm (hypot (aref axis 0)
-                                      (aref axis 1)
-                                      (aref axis 2)))
-                    (u (/ (aref axis 0) axis-norm))
-                    (v (/ (aref axis 1) axis-norm))
-                    (w (/ (aref axis 2) axis-norm))
-                    (c (cos angle))
-                    (1-c (- 1 c))
-                    (s (sin angle))
-                    (uv-uvc (* u v 1-c))
-                    (vw-vwc (* v w 1-c))
-                    (wu-wuc (* w u 1-c))
-                    (us (* u s))
-                    (vs (* v s))
-                    (ws (* w s)))
-               (vector (+ (* x (+ c (* u u 1-c))) (* y (- uv-uvc ws)) (* z (+ wu-wuc vs)))
-                       (+ (* y (+ c (* v v 1-c))) (* x (+ uv-uvc ws)) (* z (- vw-vwc us)))
-                       (+ (* z (+ c (* w w 1-c))) (* x (- wu-wuc vs)) (* y (+ vw-vwc us))))))
-           (rotate-point/x (point angle)
-             (let* ((x (aref point 0))
-                    (y (aref point 1))
-                    (z (aref point 2))
-                    (c (cos angle))
-                    (s (sin angle)))
-               (vector x
-                       (+ (* y c) (* z (- s)))
-                       (+ (* z c) (* y (+ s))))))
-           (rotate-point/y (point angle)
-             (let* ((x (aref point 0))
-                    (y (aref point 1))
-                    (z (aref point 2))
-                    (c (cos angle))
-                    (s (sin angle)))
-               (vector (+ (* x c) (* z (+ s)))
-                       y
-                       (+ (* z c) (* x (- s))))))
-           (rotate-point/z (point angle)
-             (let* ((x (aref point 0))
-                    (y (aref point 1))
-                    (z (aref point 2))
-                    (c (cos angle))
-                    (s (sin angle)))
-               (vector (+ (* x c) (* y (- s)))
-                       (+ (* y c) (* x (+ s)))
-                       z)))
            (min/rotate (initial-lower initial-upper number &rest numbers)
              (let ((min (reduce #'min numbers :initial-value number)))
                (if (or (listp initial-lower) (listp initial-upper))
@@ -2137,73 +2202,73 @@ difference."
                          (p7 u))
                     (cond
                       (x-axis-p
-                       (let ((p0 (rotate-point/x p0 angle))
-                             (p1 (rotate-point/x p1 angle))
-                             (p2 (rotate-point/x p2 angle))
-                             (p3 (rotate-point/x p3 angle))
-                             (p4 (rotate-point/x p4 angle))
-                             (p5 (rotate-point/x p5 angle))
-                             (p6 (rotate-point/x p6 angle))
-                             (p7 (rotate-point/x p7 angle)))
-                         (vector (aref a 0)
-                                 (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                                 (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
-                                 (aref a 3)
-                                 (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                                 (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2)))))
+                       (protate/x-into p0 angle)
+                       (protate/x-into p1 angle)
+                       (protate/x-into p2 angle)
+                       (protate/x-into p3 angle)
+                       (protate/x-into p4 angle)
+                       (protate/x-into p5 angle)
+                       (protate/x-into p6 angle)
+                       (protate/x-into p7 angle)
+                       (vector (aref a 0)
+                               (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                               (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
+                               (aref a 3)
+                               (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                               (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))))
                       (y-axis-p
-                       (let ((p0 (rotate-point/y p0 angle))
-                             (p1 (rotate-point/y p1 angle))
-                             (p2 (rotate-point/y p2 angle))
-                             (p3 (rotate-point/y p3 angle))
-                             (p4 (rotate-point/y p4 angle))
-                             (p5 (rotate-point/y p5 angle))
-                             (p6 (rotate-point/y p6 angle))
-                             (p7 (rotate-point/y p7 angle)))
-                         (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                                 (aref a 1)
-                                 (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
-                                 (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                                 (aref a 4)
-                                 (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2)))))
+                       (protate/y-into p0 angle)
+                       (protate/y-into p1 angle)
+                       (protate/y-into p2 angle)
+                       (protate/y-into p3 angle)
+                       (protate/y-into p4 angle)
+                       (protate/y-into p5 angle)
+                       (protate/y-into p6 angle)
+                       (protate/y-into p7 angle)
+                       (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                               (aref a 1)
+                               (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
+                               (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                               (aref a 4)
+                               (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))))
                       (z-axis-p
-                       (let ((p0 (rotate-point/z p0 angle))
-                             (p1 (rotate-point/z p1 angle))
-                             (p2 (rotate-point/z p2 angle))
-                             (p3 (rotate-point/z p3 angle))
-                             (p4 (rotate-point/z p4 angle))
-                             (p5 (rotate-point/z p5 angle))
-                             (p6 (rotate-point/z p6 angle))
-                             (p7 (rotate-point/z p7 angle)))
-                         (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                                 (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                                 (aref a 2)
-                                 (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                                 (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                                 (aref a 5))))
+                       (protate/z-into p0 angle)
+                       (protate/z-into p1 angle)
+                       (protate/z-into p2 angle)
+                       (protate/z-into p3 angle)
+                       (protate/z-into p4 angle)
+                       (protate/z-into p5 angle)
+                       (protate/z-into p6 angle)
+                       (protate/z-into p7 angle)
+                       (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                               (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                               (aref a 2)
+                               (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                               (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                               (aref a 5)))
                       (t
-                       (let ((p0 (rotate-point p0 axis angle))
-                             (p1 (rotate-point p1 axis angle))
-                             (p2 (rotate-point p2 axis angle))
-                             (p3 (rotate-point p3 axis angle))
-                             (p4 (rotate-point p4 axis angle))
-                             (p5 (rotate-point p5 axis angle))
-                             (p6 (rotate-point p6 axis angle))
-                             (p7 (rotate-point p7 axis angle)))
-                         (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                                 (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                                 (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
-                                 (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                                 (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                                 (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2)))))))))))
+                       (protate-into p0 axis angle)
+                       (protate-into p1 axis angle)
+                       (protate-into p2 axis angle)
+                       (protate-into p3 axis angle)
+                       (protate-into p4 axis angle)
+                       (protate-into p5 axis angle)
+                       (protate-into p6 axis angle)
+                       (protate-into p7 axis angle)
+                       (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                               (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                               (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
+                               (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                               (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                               (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))))))))))
            (orient (a axis)
              (when (every #'zerop axis)
                (error "Cannot orient along the zero vector."))
              (rotate a
                      (multiple-value-bind (u v w)
-                         (cross/orient (aref axis 0) (aref axis 1) (aref axis 2))
+                         (cross/zp (aref axis 0) (aref axis 1) (aref axis 2))
                        (make-array 3 :initial-contents (list u v w)))
-                     (angle-between/orient (aref axis 0) (aref axis 1) (aref axis 2))))
+                     (angle-between/z (aref axis 0) (aref axis 1) (aref axis 2))))
            (recur (operation)
              (cond
                ((vectorp operation)
@@ -2290,6 +2355,10 @@ difference."
   (evaluate-bounding-box `(complement (rotate (complement #(-1 -1 -1 1 1 1)) #(3 0 0) ,(/ pi 4))))
 
   (evaluate-bounding-box `(orient #(0 0 0 1 1 1) #(0 0 1)))
+
+  (evaluate-bounding-box `(orient #(-1 -3 -6 1 3 6) #(1 0 0)))
+
+  (evaluate-bounding-box `(move #(-1 -1 -1 1 1 1) #(1 1 1)))
 
   nil)
 
