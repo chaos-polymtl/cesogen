@@ -985,7 +985,7 @@ The unit cell is of size 1×1×1."
 ;;; declaration to signal an error.
 ;;; The other arguments are checked, so it might be feasible.
 ;;; Or, add the :OPTIMIZE keyword parameter.
-(defmacro expanding ((&key (scalar-type 'real)) &body body)
+(defmacro expanding (options aliases &body body)
   "Return the SDF corresponding to OPERATION.
 
 ```cl-transcript
@@ -1027,172 +1027,193 @@ The unit cell is of size 1×1×1."
                  finally (unless (endp actual-args)
                            (error "~A operation contains trailing arguments ~S." operation actual-args))
                          (return (values vars bindings type-checks)))))
-    (let ((bindings nil)
-          (type-checks nil)
-          (counter 0)
-          (point (gensym (string 'point))))
-      (macrolet ((with-args (operation vars args &body body)
-                   (let ((var-names (gensym (string 'var-names)))
-                         (local-bindings (gensym (string 'local-bindings)))
-                         (local-type-checks (gensym (string 'local-type-checks))))
-                     `(multiple-value-bind (,var-names ,local-bindings ,local-type-checks)
-                          (parse-args ,operation ',vars ,args)
-                        (destructuring-bind (,@(remove-if #'keywordp vars)) ,var-names
-                          (prog1 ,@body
-                            ;; Evaluate arguments following the SDF
-                            ;; after any arguments following inner SDFs.
-                            (loop for binding in ,local-bindings
-                                  do (push binding bindings))
-                            (loop for type-check in ,local-type-checks
-                                  do (push type-check type-checks))))))))
-        (labels ((mutating-p (operation)
-                   (destructuring-bind (operation function . args)
-                       (if (consp operation) operation `(identity ,operation))
-                     (declare (ignore args))
-                     (case operation
-                       ((identity function complement offset shell)
-                        (and (listp function) (mutating-p function)))
-                       ((union intersection difference) nil)
-                       ((move scale rotate orient) t)
-                       (t (error "SDF operation ~S is unknown." operation)))))
-                 (recur (operation)     ; has side effects from WITH-ARGS, so call only once per form
-                   (destructuring-bind (operation function . args)
-                       (if (consp operation) operation `(identity ,operation))
-                     (case operation
-                       (identity
-                        (when (null function)
-                          (error "NIL is not a function."))
-                        (with-args 'identity () args
-                          (cond
-                            ((and (consp function) (eq 'function (first function)))
-                             (destructuring-bind (function . args) (rest function)
-                               (unless (endp args)
-                                 (error "FUNCTION operator contains trailing arguments ~S." args))
-                               ``(,',function ,',point)))
-                            (t
-                             (let ((var (gensym (if (symbolp function)
-                                                    (string function)
-                                                    (format nil "~A~A-" 'fn
-                                                            (prog1 counter
-                                                              (incf counter)))))))
-                               (push `(,var ,function) bindings)
-                               ``(funcall ,,var ,',point))))))
-                       (function
-                        (when (null function)
-                          (error "NIL is not a function."))
-                        (with-args 'function () args
-                          ``(,',function ,',point)))
-                       (complement
-                        (with-args 'complement () args
-                          ``(- ,,(recur function))))
-                       (union
-                        ``(min (with-point (,',point ,,(mutating-p function))
-                                 ,,(recur function))
-                               ,,@(mapcar (lambda (operation)
-                                            ``(with-point (,',point ,,(mutating-p operation))
-                                                ,,(recur operation)))
-                                          args)))
-                       (intersection
-                        ``(max (with-point (,',point ,,(mutating-p function))
-                                 ,,(recur function))
-                               ,,@(mapcar (lambda (operation)
-                                            ``(with-point (,',point ,,(mutating-p operation))
-                                                ,,(recur operation)))
-                                          args)))
-                       (difference
-                        ``(max (with-point (,',point ,,(mutating-p function))
-                                 ,,(recur function))
-                               ,,@(mapcar (lambda (operation)
-                                            ``(with-point (,',point ,,(mutating-p operation))
-                                                (- ,,(recur operation))))
-                                          args)))
-                       (offset          ; morphological dilation
-                        (with-args 'offset (:scalar d) args
-                          ``(- ,,(recur function) ,,d)))
-                       (shell
-                        (with-args 'shell (:scalar d) args
-                          ``(- (abs ,,(recur function)) ,(/ ,d 2))))
-                       (move
-                        ;; Could constant-fold moving by 0, but it does not seem worth it.
-                        (with-args 'move (:vector d) args
-                          ``(progn
-                              (pinvmove-into ,',point ,,d)
-                              ,,(recur function))))
-                       (scale
-                        ;; Could constant-fold scaling by 1, but it does not seem worth it.
-                        (with-args 'scale (:scalar-or-vector k) args
-                          (let ((form (recur function)))
-                            `(if (vectorp ,k)
-                                 (cond ((every #'zerop ,k) (error "Cannot scale by 0."))
-                                       (t `(progn
-                                             (pinvscale3-into ,',point ,,k)
-                                             (* ,,form ,(min (aref ,k 0) (aref ,k 1) (aref ,k 2))))))
-                                 (cond ((zerop ,k) (error "Cannot scale by 0."))
-                                       (t `(progn
-                                             (pinvscale1-into ,',point ,,k)
-                                             (* ,,form ,,k))))))))
-                       (rotate
-                        (with-args 'rotate (:vector v :scalar angle) args ; angle in radians
-                          (let ((form (recur function))
-                                (vx `(aref ,v 0))
-                                (vy `(aref ,v 1))
-                                (vz `(aref ,v 2)))
-                            `(cond
-                               ((every #'zerop ,v) (error "Cannot rotate about the zero vector."))
-                               ((zerop ,angle) ,form)
-                               (t
-                                ;; The angle needs to be negated for the inverse rotation.
-                                ;; Also, coerce it to ensure the transcendental functions return
-                                ;; the proper types.
-                                ;; Though SBCL seems to detect the proper types even without the coercion.
-                                ;; In the other operations, the arguments clearly undergo contagion.
-                                ,(let ((angle `(coerce (- ,angle) ,scalar-type)))
-                                   ``(progn
-                                       ,(cond
-                                          ((and (zerop ,vy) (zerop ,vz)) `(protate/x-into ,',point ,(* ,angle (signum ,vx))))
-                                          ((and (zerop ,vx) (zerop ,vz)) `(protate/y-into ,',point ,(* ,angle (signum ,vy))))
-                                          ((and (zerop ,vx) (zerop ,vy)) `(protate/z-into ,',point ,(* ,angle (signum ,vz))))
-                                          (t `(protate-into ,',point ,,v ,,angle)))
-                                       ,,form)))))))
-                       (orient
-                        (with-args 'rotate (:vector v) args
-                          (let ((form (recur function))
-                                (vx `(aref ,v 0))
-                                (vy `(aref ,v 1))
-                                (vz `(aref ,v 2)))
-                            `(cond
-                               ((every #'zerop ,v) (error "Cannot orient along the zero vector."))
-                               ((and (zerop ,vx) (zerop ,vy) (plusp ,vz)) ,form)
-                               (t
-                                `(progn
-                                   ,(cond
-                                      ((and (plusp ,vx) (zerop ,vy) (zerop ,vz)) `(porient/-x-into ,',point))
-                                      ((and (minusp ,vx) (zerop ,vy) (zerop ,vz)) `(porient/+x-into ,',point))
-                                      ((and (zerop ,vx) (plusp ,vy) (zerop ,vz)) `(porient/-y-into ,',point))
-                                      ((and (zerop ,vx) (minusp ,vy) (zerop ,vz)) `(porient/+y-into ,',point))
-                                      ((and (zerop ,vx) (zerop ,vy) (plusp ,vz)) `(porient/-z-into ,',point))
-                                      (t `(porient-into ,',point ,,v))) ; XXX negate?? pinvorient-into??
-                                   ,,form))))))
-                       (t
-                        (error "SDF operation ~S is unknown." operation))))))
-          (destructuring-bind (operation) body
-            (let ((form (recur operation)))
-              `(let (,@(reverse bindings))
-                 ,@(reverse type-checks)
-                 `(lambda (,',point)
-                    (declare (optimize speed)
-                             ((simple-array ,,scalar-type (3)) ,',point))
-                    (macrolet ((with-point ((point copy-p) &body body)
-                                 (if copy-p
-                                     `(let ((,point (copy-seq ,point)))
-                                        (declare (dynamic-extent ,point))
-                                        ,@body)
-                                     `(progn ,@body))))
-                      (with-point (,',point ,,(mutating-p operation))
-                        ,,form)))))))))))
+    ;; Explicit DESTRUCTURING-BIND to fix indentation.
+    (destructuring-bind (&key (scalar-type ''real)) options
+      (let ((aliases (reverse aliases)) ; so that later take precedence
+            (bindings nil)
+            (type-checks nil)
+            (counter 0)
+            (point (gensym (string 'point))))
+        (macrolet ((with-args (operation vars args &body body)
+                     (let ((var-names (gensym (string 'var-names)))
+                           (local-bindings (gensym (string 'local-bindings)))
+                           (local-type-checks (gensym (string 'local-type-checks))))
+                       `(multiple-value-bind (,var-names ,local-bindings ,local-type-checks)
+                            (parse-args ,operation ',vars ,args)
+                          (destructuring-bind (,@(remove-if #'keywordp vars)) ,var-names
+                            (prog1 ,@body
+                              ;; Evaluate arguments following the SDF
+                              ;; after any arguments following inner SDFs.
+                              (loop for binding in ,local-bindings
+                                    do (push binding bindings))
+                              (loop for type-check in ,local-type-checks
+                                    do (push type-check type-checks))))))))
+          (labels ((mutating-p (operation)
+                     (destructuring-bind (operation function . args)
+                         (if (consp operation) operation `(identity ,operation))
+                       (declare (ignore args))
+                       (let ((cell (assoc operation aliases)))
+                         (unless (null cell)
+                           (destructuring-bind (alias* operation*) cell
+                             (declare (ignore alias*))
+                             (setf operation operation*))))
+                       (case operation
+                         ((identity function complement offset shell)
+                          (and (listp function) (mutating-p function)))
+                         ((union intersection difference) nil)
+                         ((move scale rotate orient) t)
+                         (t (error "SDF operation ~S is unknown." operation)))))
+                   (recur (operation) ; has side effects from WITH-ARGS, so call only once per form
+                     (destructuring-bind (operation function . args)
+                         (if (consp operation) operation `(identity ,operation))
+                       (let ((cell (assoc operation aliases)))
+                         (unless (null cell)
+                           (destructuring-bind (alias* operation*) cell
+                             (declare (ignore alias*))
+                             (setf operation operation*))))
+                       (case operation
+                         (identity
+                          (when (null function)
+                            (error "NIL is not a function."))
+                          (with-args 'identity () args
+                            (cond
+                              ((and (consp function) (eq 'function (first function)))
+                               (destructuring-bind (function . args) (rest function)
+                                 (unless (endp args)
+                                   (error "FUNCTION operator contains trailing arguments ~S." args))
+                                 ``(,',function ,',point)))
+                              (t
+                               (let ((var (gensym (if (symbolp function)
+                                                      (string function)
+                                                      (format nil "~A~A-" 'fn
+                                                              (prog1 counter
+                                                                (incf counter)))))))
+                                 (push `(,var ,function) bindings)
+                                 ``(funcall ,,var ,',point))))))
+                         (function
+                          (when (null function)
+                            (error "NIL is not a function."))
+                          (with-args 'function () args
+                            ``(,',function ,',point)))
+                         (complement
+                          (with-args 'complement () args
+                            ``(- ,,(recur function))))
+                         (union
+                          ``(min (with-point (,',point ,,(mutating-p function))
+                                   ,,(recur function))
+                             ,,@(mapcar (lambda (operation)
+                                          ``(with-point (,',point ,,(mutating-p operation))
+                                              ,,(recur operation)))
+                                        args)))
+                         (intersection
+                          ``(max (with-point (,',point ,,(mutating-p function))
+                                   ,,(recur function))
+                             ,,@(mapcar (lambda (operation)
+                                          ``(with-point (,',point ,,(mutating-p operation))
+                                              ,,(recur operation)))
+                                        args)))
+                         (difference
+                          ``(max (with-point (,',point ,,(mutating-p function))
+                                   ,,(recur function))
+                             ,,@(mapcar (lambda (operation)
+                                          ``(with-point (,',point ,,(mutating-p operation))
+                                              (- ,,(recur operation))))
+                                        args)))
+                         (offset        ; morphological dilation
+                          (with-args 'offset (:scalar d) args
+                            ``(- ,,(recur function) ,,d)))
+                         (shell
+                          (with-args 'shell (:scalar d) args
+                            ``(- (abs ,,(recur function)) ,(/ ,d 2))))
+                         (move
+                          ;; Could constant-fold moving by 0, but it does not seem worth it.
+                          (with-args 'move (:vector d) args
+                            ``(progn
+                                (pinvmove-into ,',point ,,d)
+                                ,,(recur function))))
+                         (scale
+                          ;; Could constant-fold scaling by 1, but it does not seem worth it.
+                          (with-args 'scale (:scalar-or-vector k) args
+                            (let ((form (recur function)))
+                              `(if (vectorp ,k)
+                                   (cond ((every #'zerop ,k) (error "Cannot scale by 0."))
+                                         (t `(progn
+                                               (pinvscale3-into ,',point ,,k)
+                                               (* ,,form ,(min (aref ,k 0) (aref ,k 1) (aref ,k 2))))))
+                                   (cond ((zerop ,k) (error "Cannot scale by 0."))
+                                         (t `(progn
+                                               (pinvscale1-into ,',point ,,k)
+                                               (* ,,form ,,k))))))))
+                         (rotate
+                          (with-args 'rotate (:vector v :scalar angle) args ; angle in radians
+                            (let ((form (recur function))
+                                  (vx `(aref ,v 0))
+                                  (vy `(aref ,v 1))
+                                  (vz `(aref ,v 2)))
+                              `(cond
+                                 ((every #'zerop ,v) (error "Cannot rotate about the zero vector."))
+                                 ((zerop ,angle) ,form)
+                                 (t
+                                  ;; The angle needs to be negated for the inverse rotation.
+                                  ;; Also, coerce it to ensure the transcendental functions return
+                                  ;; the proper types.
+                                  ;; Though SBCL seems to detect the proper types even without the coercion.
+                                  ;; In the other operations, the arguments clearly undergo contagion.
+                                  ,(let ((angle `(coerce (- ,angle) ,scalar-type)))
+                                     ``(progn
+                                         ,(cond
+                                            ((and (zerop ,vy) (zerop ,vz)) `(protate/x-into ,',point ,(* ,angle (signum ,vx))))
+                                            ((and (zerop ,vx) (zerop ,vz)) `(protate/y-into ,',point ,(* ,angle (signum ,vy))))
+                                            ((and (zerop ,vx) (zerop ,vy)) `(protate/z-into ,',point ,(* ,angle (signum ,vz))))
+                                            (t `(protate-into ,',point ,,v ,,angle)))
+                                         ,,form)))))))
+                         (orient
+                          (with-args 'rotate (:vector v) args
+                            (let ((form (recur function))
+                                  (vx `(aref ,v 0))
+                                  (vy `(aref ,v 1))
+                                  (vz `(aref ,v 2)))
+                              `(cond
+                                 ((every #'zerop ,v) (error "Cannot orient along the zero vector."))
+                                 ((and (zerop ,vx) (zerop ,vy) (plusp ,vz)) ,form)
+                                 (t
+                                  `(progn
+                                     ,(cond
+                                        ((and (plusp ,vx) (zerop ,vy) (zerop ,vz)) `(porient/-x-into ,',point))
+                                        ((and (minusp ,vx) (zerop ,vy) (zerop ,vz)) `(porient/+x-into ,',point))
+                                        ((and (zerop ,vx) (plusp ,vy) (zerop ,vz)) `(porient/-y-into ,',point))
+                                        ((and (zerop ,vx) (minusp ,vy) (zerop ,vz)) `(porient/+y-into ,',point))
+                                        ((and (zerop ,vx) (zerop ,vy) (plusp ,vz)) `(porient/-z-into ,',point))
+                                        (t `(porient-into ,',point ,,v))) ; XXX negate?? pinvorient-into??
+                                     ,,form))))))
+                         (t
+                          (error "SDF operation ~S is unknown." operation))))))
+            (destructuring-bind (operation) body
+              (let ((form (recur operation)))
+                `(let (,@(reverse bindings))
+                   ,@(reverse type-checks)
+                   `(lambda (,',point)
+                      (declare (optimize speed)
+                               ((simple-array ,,scalar-type (3)) ,',point))
+                      (macrolet ((with-point ((point copy-p) &body body)
+                                   (if copy-p
+                                       `(let ((,point (copy-seq ,point)))
+                                          (declare (dynamic-extent ,point))
+                                          ,@body)
+                                       `(progn ,@body))))
+                        (with-point (,',point ,,(mutating-p operation))
+                          ,,form))))))))))))
 
-(defmacro compiling (args &body body)
-  `(values (compile nil (expanding ,args ,@body))))
+;;; Rationale on the name: COMPILE takes a quoted form, but here it is
+;;; called COMPILING, so it would suggest that the form is not quoted.
+;;; It doesn't need to be quoted because we don't need to insert
+;;; anything into it.
+;;; Furthermore, it does compile the SDF.
+;;;
+;;; Note that if exporting from Cesogen, this should be COMPILING-SDF.
+(defmacro compiling (options aliases &body body)
+  `(values (compile nil (expanding ,options ,aliases ,@body))))
+
 
 ;;; Keep original name while I decide on COMPILE-SDF, COMPILE, or
 ;;; something else.
