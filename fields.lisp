@@ -273,6 +273,7 @@ If they're missing or NIL, the operations are skipped."
 (declaim (inline cross))
 (defun cross (x1 y1 z1 x2 y2 z2)
   "Return (X1, Y1, Z1) cross (X2, Y2, Z2) as multiple values."
+  (declare (real x1 y1 z1 x2 y2 z2))
   (values (- (* y1 z2) (* z1 y2))
           (- (* z1 x2) (* x1 z2))
           (- (* x1 y2) (* y1 x2))))
@@ -280,25 +281,29 @@ If they're missing or NIL, the operations are skipped."
 (declaim (inline cross/pz))
 (defun cross/pz (x y z)
   "Return (X, Y, Z) cross (0, 0, 1) as multiple values."
-  (declare (ignore z))
+  (declare (real x y z)
+           (ignore z))
   (values y (- x) 0))
 
 (declaim (inline cross/zp))
 (defun cross/zp (x y z)
   "Return (0, 0, 1) cross (X, Y, Z) as multiple values."
-  (declare (ignore z))
+  (declare (real x y z)
+           (ignore z))
   (values (- y) x 0))
 
 ;;; TODO Should probably use HYPOT here too.
 (declaim (inline cross-norm-squared))
 (defun cross-norm-squared (x1 y1 z1 x2 y2 z2)
   "Return the squared norm of (X1, Y1, Z1) cross (X2, Y2, Z2)."
+  (declare (real x1 y1 z1 x2 y2 z2))
   (multiple-value-bind (u v w) (cross x1 y1 z1 x2 y2 z2)
     (+ (* u u) (* v v) (* w w))))
 
 (declaim (inline angle-between))
 (defun angle-between (x1 y1 z1 x2 y2 z2)
   "Return the angle between (X1, Y1, Z1) and (X2, Y2, Z2)."
+  (declare (real x1 y1 z1 x2 y2 z2))
   (acos (the (float -1 1) (/ (+ (* x1 x2) (* y1 y2) (* z1 z2))
                              (sqrt (* (+ (* x1 x1) (* y1 y1) (* z1 z1))
                                       (+ (* x2 x2) (* y2 y2) (* z2 z2))))))))
@@ -306,41 +311,133 @@ If they're missing or NIL, the operations are skipped."
 (declaim (inline angle-between/z))
 (defun angle-between/z (x y z)
   "Return the angle between (X, Y, Z) and (0, 0, 1)."
+  (declare (real x y z))
   (acos (the (float -1 1) (/ z (sqrt (+ (* x x) (* y y) (* z z)))))))
+
+;;; For move and scale is where the overhead of checking for the nop
+;;; version might be greater than the actual operation, but only when
+;;; calling this function in the general case.
+;;; When within the SDF DSL, the non-point arguments are always
+;;; constant.
+;;; In other words, these operations are not necessarily generally
+;;; applicable; they are just the style needed to define new operations
+;;; in the DSL.
+;;; Non-checking variants could be defined and then used in the actual
+;;; operation part of the mutation-checking variants.
+;;; Similar to how angle-between/z does not check for any mutation, as
+;;; it is a helper in these operations.
+;;;
+;;; Then again, these may not be so useful as a separate library,
+;;; because a 3d-math library could benefit from SIMD, etc., which I am
+;;; not currently going to do.
+;;; But... if users want to define their own operations, these would be
+;;; convenient.
+;;; Maybe I should extract them anyway.
+;;;
+;;; Bah, but pscale is really specific to here, where it can take a
+;;; scalar or a vector, whereas normally such an feature might not be
+;;; desired.
+
+(declaim (inline pmove-identity-p))
+(defun pmove-identity-p (dx dy dz)
+  "Return non-NIL if translating by (DX, DY, DZ) is the identity operation."
+  (declare (real dx dy dz))
+  (and (zerop dx) (zerop dy) (zerop dz)))
 
 (declaim (inline pmove))
 (defun pmove (x y z dx dy dz)
   "Translate (X, Y, Z) by (DX, DY, DZ)."
-  (values (+ x dx) (+ y dy) (+ z dz)))
+  (declare (real x y z dx dy dz))
+  (cond ((pmove-identity-p dx dy dz) (values x y z))
+        (t (values (+ x dx) (+ y dy) (+ z dz)))))
+
+(declaim (inline pinvmove-identity-p))
+(defun pinvmove-identity-p (dx dy dz)
+  "Return non-NIL if translating by (-DX, -DY, -DZ) is the identity operation."
+  (declare (real dx dy dz))
+  (pmove-identity-p dx dy dz))
 
 ;;; Still useful for the version with vector d.
 (declaim (inline pinvmove))
 (defun pinvmove (x y z dx dy dz)
   "Translate (X, Y, Z) by (-DX, -DY, -DZ)."
-  (values (- x dx) (- y dy) (- z dz)))
+  (declare (real x y z dx dy dz))
+  (pmove x y z (- dx) (- dy) (- dz)))
+
+(declaim (inline pscale1-identity-p))
+(defun pscale1-identity-p (k)
+  "Return non-NIL if scaling by scalar K is the identity operation."
+  (declare (real k))
+  (= k 1))
 
 (declaim (inline pscale1))
 (defun pscale1 (x y z k)
-  "Scale (X, Y, Z) by K."
-  (values (* x k) (* y k) (* z k)))
+  "Scale (X, Y, Z) by scalar K."
+  (declare (real x y z k))
+  (cond ((pscale1-identity-p k) (values x y z))
+        (t (values (* x k) (* y k) (* z k)))))
 
-;;; (PSCALE1 X Y Z (/ K)) is not the same.
+(declaim (inline pinvscale1-identity-p))
+(defun pinvscale1-identity-p (k)
+  "Return non-NIL if scaling by 1/K is the identity operation."
+  (declare (real k))
+  (cond ((zerop k) (error "Cannot scale by 0."))
+        (t (= k 1))))
+
+;;; (PSCALE1 X Y Z (/ K)) is different.
 (declaim (inline pinvscale1))
 (defun pinvscale1 (x y z k)
   "Scale (X, Y, Z) by 1/K."
-  (values (/ x k) (/ y k) (/ z k)))
+  (declare (real x y z k))
+  (cond ((pinvscale1-identity-p k) (values x y z))
+        (t (values (/ x k) (/ y k) (/ z k)))))
+
+(declaim (inline pscale3-identity-p))
+(defun pscale3-identity-p (kx ky kz)
+  "Return non-NIL if elementwise scaling by (KX, KY, KZ) is the identity operation."
+  (declare (real kx ky kz))
+  (and (= kx 1) (= ky 1) (= kz 1)))
 
 (declaim (inline pscale3))
 (defun pscale3 (x y z kx ky kz)
-  "Scale (X, Y, Z) by (KX, KY, KZ)."
-  (values (* x kx) (* y ky) (* z kz)))
+  "Scale (X, Y, Z) elementwise by (KX, KY, KZ)."
+  (declare (real x y z kx ky kz))
+  (cond ((pscale3-identity-p kx ky kz) (values x y z))
+        (t (values (* x kx) (* y ky) (* z kz)))))
+
+(declaim (inline pinvscale3-identity-p))
+(defun pinvscale3-identity-p (kx ky kz)
+  (declare (real kx ky kz))
+  "Return non-NIL if elementwise scaling by (1/KX, 1/KY, 1/KZ) is the identity operation."
+  (cond ((or (zerop kx) (zerop ky) (zerop kz)) (error "Cannot scale by 0."))
+        (t (and (= kx 1) (= ky 1) (= kz 1)))))
 
 (declaim (inline pinvscale3))
 (defun pinvscale3 (x y z kx ky kz)
-  "Scale (X, Y, Z) by (1/KX, 1/KY, 1/KZ)."
-  (values (/ x kx) (/ y ky) (/ z kz)))
+  "Scale (X, Y, Z) elementwise by (1/KX, 1/KY, 1/KZ)."
+  (declare (real x y z kx ky kz))
+  (cond ((pinvscale3-identity-p kx ky kz) (values x y z))
+        (t (values (/ x kx) (/ y ky) (/ z kz)))))
 
-;;; Zero angles are checked before calling the PROTATE functions.
+;;; There are two ways to deal with zero angles.
+;;; The first is to check it inside the function, which is inline.
+;;; When the function is inlined, it will be the equivalent to defining
+;;; a compiler macro that checks if the angle is constant.
+;;; When the function is not inlined, there is the additional
+;;; conditional every time the function is called.
+;;; If the conditional takes less time than the function would have
+;;; taken, it is better to have all it in the inline function rather
+;;; than in a compiler macro.
+;;;
+;;; In SBCL, with inlining, we get all the benefits of compiler macros
+;;; with none of the inconveniences.
+
+(declaim (inline protate-identity-p))
+(defun protate-identity-p (u v w angle)
+  "Return non-NIL if rotating about axis (U, V, W) by ANGLE is the identity operation."
+  (declare (real u v w angle))
+  (cond ((and (zerop u) (zerop v) (zerop w)) (error "Cannot rotate about the zero vector."))
+        (t (zerop angle))))
 
 ;;; See section 3 of <http://scipp.ucsc.edu/~haber/ph216/rotation_12.pdf>
 ;;; or section 9.2 of <https://hdl.handle.net/2134/18050> for the
@@ -348,121 +445,309 @@ If they're missing or NIL, the operations are skipped."
 (declaim (inline protate))
 (defun protate (x y z u v w angle)
   "Rotate (X, Y, Z) about axis (U, V, W) by ANGLE."
-  (let* ((axis-norm (hypot u v w))
-         (u (/ u axis-norm))
-         (v (/ v axis-norm))
-         (w (/ w axis-norm))
-         (c (cos angle))
-         (s (sin angle))
-         (1-c (- 1 c))
-         (uv-uvc (* u v 1-c))
-         (vw-vwc (* v w 1-c))
-         (wu-wuc (* w u 1-c))
-         (us (* u s))
-         (vs (* v s))
-         (ws (* w s)))
-    (values (+ (* x (+ c (* u u 1-c))) (* y (- uv-uvc ws)) (* z (+ wu-wuc vs)))
-            (+ (* y (+ c (* v v 1-c))) (* x (+ uv-uvc ws)) (* z (- vw-vwc us)))
-            (+ (* z (+ c (* w w 1-c))) (* x (- wu-wuc vs)) (* y (+ vw-vwc us))))))
+  (declare (real x y z u v w angle))
+  (cond ((protate-identity-p u v w angle) (values x y z))
+        (t (let ((c (cos angle))
+                 (s (sin angle)))
+             (cond ((and (zerop v) (zerop w))
+                    (let ((s (* s (signum u))))
+                      (values x
+                              (+ (* y c) (* z (- s)))
+                              (+ (* z c) (* y (+ s))))))
+                   ((and (zerop u) (zerop w))
+                    (let ((s (* s (signum v))))
+                      (values (+ (* x c) (* z (+ s)))
+                              y
+                              (+ (* z c) (* x (- s))))))
+                   ((and (zerop u) (zerop v))
+                    (let ((s (* s (signum w))))
+                      (values (+ (* x c) (* y (- s)))
+                              (+ (* y c) (* x (+ s)))
+                              z)))
+                   (t
+                    (let* ((axis-norm (hypot u v w))
+                           (u (/ u axis-norm))
+                           (v (/ v axis-norm))
+                           (w (/ w axis-norm))
+                           (1-c (- 1 c))
+                           (uv-uvc (* u v 1-c))
+                           (vw-vwc (* v w 1-c))
+                           (wu-wuc (* w u 1-c))
+                           (us (* u s))
+                           (vs (* v s))
+                           (ws (* w s)))
+                      (values (+ (* x (+ c (* u u 1-c))) (* y (- uv-uvc ws)) (* z (+ wu-wuc vs)))
+                              (+ (* y (+ c (* v v 1-c))) (* x (+ uv-uvc ws)) (* z (- vw-vwc us)))
+                              (+ (* z (+ c (* w w 1-c))) (* x (- wu-wuc vs)) (* y (+ vw-vwc us)))))))))))
 
-(declaim (inline protate/x))
-(defun protate/x (x y z angle)
-  (let ((c (cos angle))
-        (s (sin angle)))
-    (values x
-            (+ (* y c) (* z (- s)))
-            (+ (* z c) (* y (+ s))))))
+(declaim (inline pinvrotate-identity-p))
+(defun pinvrotate-identity-p (u v w angle)
+  (declare (real u v w angle))
+  "Return non-NIL if rotating about axis (U, V, W) by -ANGLE is the identity operation."
+  (protate-identity-p u v w angle))
 
-(declaim (inline protate/y))
-(defun protate/y (x y z angle)
-  (let ((c (cos angle))
-        (s (sin angle)))
-    (values (+ (* x c) (* z (+ s)))
-            y
-            (+ (* z c) (* x (- s))))))
+(declaim (inline pinvrotate))
+(defun pinvrotate (x y z u v w angle)
+  "Rotate (X, Y, Z) about axis (U, V, W) by -ANGLE."
+  (declare (real x y z u v w angle))
+  (protate x y z u v w (- angle)))
 
-(declaim (inline protate/z))
-(defun protate/z (x y z angle)
-  (let ((c (cos angle))
-        (s (sin angle)))
-    (values (+ (* x c) (* y (- s)))
-            (+ (* y c) (* x (+ s)))
-            z)))
+(declaim (inline porient-identity-p))
+(defun porient-identity-p (u v w)
+  "Return non-NIL if orienting along axis (U, V, W) is the identity operation."
+  (declare (real u v w))
+  (cond ((and (zerop u) (zerop v) (zerop w)) (error "Cannot orient along the zero vector."))
+        (t (and (zerop u) (zerop v) (plusp w)))))
 
 (declaim (inline porient))
 (defun porient (x y z u v w)
   "Orient (X, Y, Z) along axis (U, V, W)."
-  (let ((angle (angle-between/z u v w)))
-    (multiple-value-bind (u v w) (cross/zp u v w)
-      (protate x y z u v w angle))))
+  (declare (real x y z u v w))
+  (cond ((porient-identity-p u v w) (values x y z))
+        ((and (plusp u) (zerop v) (zerop w)) (values z y (- x)))
+        ((and (minusp u) (zerop v) (zerop w)) (values (- z) y x))
+        ((and (zerop u) (plusp v) (zerop w)) (values x z (- y)))
+        ((and (zerop u) (minusp v) (zerop w)) (values x (- z) y))
+        ((and (zerop u) (zerop v) (minusp w)) (values x y (- z)))
+        (t (let ((angle (angle-between/z u v w)))
+             (multiple-value-bind (u v w) (cross/zp u v w)
+               (protate x y z u v w angle))))))
 
-(declaim (inline porient/+x))
-(defun porient/+x (x y z)
-  "Orient (X, Y, Z) along axis (+1, 0, 0)."
-  (values z y (- x)))
+(declaim (inline pinvorient-identity-p))
+(defun pinvorient-identity-p (u v w)
+  "Return non-NIL if orienting along axis (-U, -V, -W) is the identity operation."
+  (declare (real u v w))
+  (cond ((and (zerop u) (zerop v) (zerop w)) (error "Cannot orient along the zero vector."))
+        (t (and (zerop u) (zerop v) (minusp w)))))
 
-(declaim (inline porient/-x))
-(defun porient/-x (x y z)
-  "Orient (X, Y, Z) along axis (-1, 0, 0)."
-  (values (- z) y x))
+(declaim (inline pinvorient))
+(defun pinvorient (x y z u v w)
+  "Orient (X, Y, Z) along axis (-U, -V, -W)."
+  (declare (real x y z u v w))
+  (porient x y z (- u) (- v) (- w)))
 
-(declaim (inline porient/+y))
-(defun porient/+y (x y z)
-  "Orient (X, Y, Z) along axis (0, +1, 0)."
-  (values x z (- y)))
-
-(declaim (inline porient/-y))
-(defun porient/-y (x y z)
-  "Orient (X, Y, Z) along axis (0, -1, 0)."
-  (values x (- z) y))
-
-(declaim (inline porient/+z))
-(defun porient/+z (x y z)
-  "Orient (X, Y, Z) along axis (0, 0, +1)."
-  (values x y z))
-
-(declaim (inline porient/-z))
-(defun porient/-z (x y z)
-  "Orient (X, Y, Z) along axis (0, 0, -1)."
-  (values x y (- z)))
-
-(defmacro expand-poperation-into (operation p &rest args)
+;;; SBCL cannot optimize a nop setting the components of P back into
+;;; itself, e.g., if the rotation angle is 0.
+;;; So we need to check if the operation is mutating or not, and set the
+;;; point's components only then.
+;;;
+;;; Users wishing to define optimized functions could directly implement
+;;; the -INTO versions.
+;;; Or, we could export this function, after choosing a better name.
+;;; The only API users need to know is that the final return value is
+;;; MUTATING-P.
+(defmacro define-poperation-into (name operation operation-identity-p args)
   (check-type operation symbol)
-  (check-type p symbol)
-  `(multiple-value-bind (x y z)
-       (,operation (aref ,p 0) (aref ,p 1) (aref ,p 2)
-                   ,@(loop for (kind arg) on args by #'cddr
-                           do (check-type kind (member :scalar :vector))
-                              (check-type arg symbol)
-                           if (eq kind :scalar)
-                             collect arg
-                           else
-                             nconc (list `(aref ,arg 0) `(aref ,arg 1) `(aref ,arg 2))))
-     (setf (aref ,p 0) x (aref ,p 1) y (aref ,p 2) z)))
+  (check-type operation-identity-p symbol)
+  (destructuring-bind (p . args) args
+    (check-type p symbol)
+    (multiple-value-bind (declarations unrolled-args)
+        (loop for (kind arg) on args by #'cddr
+              do (check-type kind (member :scalar :vector))
+              if (eq kind :scalar)
+                do (check-type arg symbol)
+                and collect `(real ,arg) into declarations
+                and collect arg into unrolled-args
+              else
+                do (check-type arg symbol)
+                and collect `((vector * 3) ,arg) into declarations
+                and nconc (list `(aref ,arg 0) `(aref ,arg 1) `(aref ,arg 2)) into unrolled-args
+              finally (return (values declarations unrolled-args)))
+      `(progn
+         (declaim (inline ,name))
+         (defun ,name (,p ,@(remove-if #'keywordp args))
+           (declare ((vector * 3) ,p)
+                    ,@declarations)
+           (unless (,operation-identity-p ,@unrolled-args)
+             (multiple-value-bind (x y z) (,operation (aref ,p 0) (aref ,p 1) (aref ,p 2) ,@unrolled-args)
+               (setf (aref ,p 0) x (aref ,p 1) y (aref ,p 2) z)))
+           ,p)))))
 
-(defmacro define-poperation-into (name operation args)
-  `(progn
-     (declaim (inline ,name))
-     (defun ,name ,(remove-if #'keywordp args)
-       (expand-poperation-into ,operation ,@args))))
+(defmacro define-poperation-identity-p-into (name operation-identity-p args)
+  (check-type operation-identity-p symbol)
+  (multiple-value-bind (declarations unrolled-args)
+      (loop for (kind arg) on args by #'cddr
+            do (check-type kind (member :scalar :vector))
+            if (eq kind :scalar)
+              do (check-type arg symbol)
+              and collect `(real ,arg) into declarations
+              and collect arg into unrolled-args
+            else
+              do (check-type arg symbol)
+              and collect `((vector * 3) ,arg) into declarations
+              and nconc (list `(aref ,arg 0) `(aref ,arg 1) `(aref ,arg 2)) into unrolled-args
+            finally (return (values declarations unrolled-args)))
+    `(progn
+       (declaim (inline ,name))
+       (defun ,name ,(remove-if #'keywordp args)
+         (declare ,@declarations)
+         (,operation-identity-p ,@unrolled-args)))))
 
-(define-poperation-into pmove-into pmove (p :vector d))
-(define-poperation-into pinvmove-into pinvmove (p :vector d))
-(define-poperation-into pscale1-into pscale1 (p :scalar k))
-(define-poperation-into pinvscale1-into pinvscale1 (p :scalar k))
-(define-poperation-into pscale3-into pscale3 (p :vector k))
-(define-poperation-into pinvscale3-into pinvscale3 (p :vector k))
-(define-poperation-into protate-into protate (p :vector v :scalar angle))
-(define-poperation-into protate/x-into protate/x (p :scalar angle))
-(define-poperation-into protate/y-into protate/y (p :scalar angle))
-(define-poperation-into protate/z-into protate/z (p :scalar angle))
-(define-poperation-into porient-into porient (p :vector v))
-(define-poperation-into porient/+x-into porient/+x (p))
-(define-poperation-into porient/+y-into porient/+y (p))
-(define-poperation-into porient/+z-into porient/+z (p))
-(define-poperation-into porient/-x-into porient/-x (p))
-(define-poperation-into porient/-y-into porient/-y (p))
-(define-poperation-into porient/-z-into porient/-z (p))
+(define-poperation-into pmove-into pmove pmove-identity-p (p :vector d))
+(define-poperation-into pinvmove-into pinvmove pinvmove-identity-p (p :vector d))
+(define-poperation-into pscale1-into pscale1 pscale1-identity-p (p :scalar k))
+(define-poperation-into pinvscale1-into pinvscale1 pinvscale1-identity-p (p :scalar k))
+(define-poperation-into pscale3-into pscale3 pscale3-identity-p (p :vector k))
+(define-poperation-into pinvscale3-into pinvscale3 pinvscale3-identity-p (p :vector k))
+(define-poperation-into protate-into protate protate-identity-p (p :vector v :scalar angle))
+(define-poperation-into pinvrotate-into pinvrotate pinvrotate-identity-p (p :vector v :scalar angle))
+(define-poperation-into porient-into porient porient-identity-p (p :vector v))
+(define-poperation-into pinvorient-into pinvorient pinvorient-identity-p (p :vector v))
+
+(declaim (inline pscale-into))
+(defun pscale-into (p k)
+  (if (vectorp k) (pscale3-into p k) (pscale1-into p k)))
+
+(declaim (inline pinvscale-into))
+(defun pinvscale-into (p k)
+  (if (vectorp k) (pinvscale3-into p k) (pinvscale1-into p k)))
+
+(define-poperation-identity-p-into pmove-identity-p-into pmove-identity-p (:vector d))
+(define-poperation-identity-p-into pinvmove-identity-p-into pinvmove-identity-p (:vector d))
+(define-poperation-identity-p-into pscale1-identity-p-into pscale1-identity-p (:scalar k))
+(define-poperation-identity-p-into pinvscale1-identity-p-into pinvscale1-identity-p (:scalar k))
+(define-poperation-identity-p-into pscale3-identity-p-into pscale3-identity-p (:vector k))
+(define-poperation-identity-p-into pinvscale3-identity-p-into pinvscale3-identity-p (:vector k))
+(define-poperation-identity-p-into protate-identity-p-into protate-identity-p (:vector v :scalar angle))
+(define-poperation-identity-p-into pinvrotate-identity-p-into pinvrotate-identity-p (:vector v :scalar angle))
+(define-poperation-identity-p-into porient-identity-p-into porient-identity-p (:vector v))
+(define-poperation-identity-p-into pinvorient-identity-p-into pinvorient-identity-p (:vector v))
+
+(declaim (inline pscale-identity-p-into))
+(defun pscale-identity-p-into (k)
+  (if (vectorp k) (pscale3-identity-p-into k) (pscale1-identity-p-into k)))
+
+(declaim (inline pinvscale-identity-p-into))
+(defun pinvscale-identity-p-into (k)
+  (if (vectorp k) (pinvscale3-identity-p-into k) (pinvscale1-identity-p-into k)))
+
+;;; The SDF operation macros are a bit complicated for three reasons:
+;;;
+;;; - The DSL parser is extensible and for that reason simpler.
+;;; - They support constant vars and also symbols.
+;;; - They try to produce optimized code.
+
+;;; There are no type declarations for when the arguments are symbols,
+;;; because there is no way to detect the types automatically; the users
+;;; have to specify them in the initial declarations, in which case they
+;;; are useless here.
+;;; I've left the type checks just to account for the symbol case, so
+;;; that any errors are clearer.
+;;;
+;;; The underlying functions could also check the exact types, in case
+;;; they are used elsewhere, e.g., in PROTATE, checking u, v, w are
+;;; REAL.
+;;; But that should be at least implicitly handled by the math
+;;; operations for now.
+;;;
+;;; Some more optimizations that could be done would be expanding into
+;;; the F if the operation is identity, but the way the underlying
+;;; functions are implemented, SBCL should optimize them out.
+;;; What SBCL cannot do is combine non-identity operations together.
+
+(defun eval/mutating-p (operation)
+  (destructuring-bind (name point . args) operation
+    (declare (ignore name args))
+    (and (eq point :mutating-p) (eval operation))))
+
+(defmacro complement (p f)
+  (case p
+    (:mutating-p nil)
+    (t `(- ,f))))
+
+(defmacro union (p f1 &rest fs)
+  (case p
+    (:mutating-p nil)
+    (t `(min ,f1 ,@fs))))
+
+(defmacro intersection (p f1 &rest fs)
+  (case p
+    (:mutating-p nil)
+    (t `(max ,f1 ,@fs))))
+
+(defmacro difference (p f1 &rest fs)
+  (case p
+    ;; might be better to call intersection and complement with :mutating-p
+    (:mutating-p nil)
+    (t `(intersection ,p ,f1 ,@(loop for f in fs collect `(complement ,p ,f))))))
+
+(defmacro offset (p f d)        ; morphological dilation
+  (case p
+    (:mutating-p nil)
+    (t `(- ,f ,(the real d)))))
+
+(defmacro shell (p f d)
+  (case p
+    (:mutating-p nil)
+    (t `(- (abs ,f) (/ ,(the real d) 2)))))
+
+(defmacro move (p f d)
+  (when (and (constantp d) (consp f) (eq 'move (first f)))
+    (destructuring-bind (op p f d2) f
+      (declare (ignore op))
+      (when (constantp d2)
+        (let ((d (map 'vector #'+ (eval d) (eval d2))))
+          (return-from move `(move ,p ,f ,d))))))
+  (case p
+    (:mutating-p
+     (or (not (and (constantp d) (pmove-identity-p-into (eval d))))
+         (eval/mutating-p f)))
+    (t `(progn (pinvmove-into ,p ,d) ,f))))
+
+(defmacro scale (p f k)
+  (when (and (constantp k) (consp f) (eq 'scale (first f)))
+    (destructuring-bind (op p f k2) f
+      (declare (ignore op))
+      (when (constantp k2)
+        (let ((k (map 'vector #'*
+                      (let ((k (eval k)))
+                        (if (vectorp k) k (make-array 3 :initial-element k)))
+                      (let ((k2 (eval k2)))
+                        (if (vectorp k2) k2 (make-array 3 :initial-element k2))))))
+          `(return-from scale (scale ,p ,f ,k))))))
+  (case p
+    (:mutating-p
+     (or (not (and (constantp k) (pscale-identity-p-into (eval k))))
+         (eval/mutating-p f)))
+    (t
+     `(* (progn (pinvscale-into ,p ,k) ,f)
+         (if (vectorp ,k)
+             (min (aref ,k 0) (aref ,k 1) (aref ,k 2))
+             ,k)))))
+
+;;; Could chain rotations by computing the final rotation matrix.
+(defmacro rotate (p f v angle)  ; angle in radians
+  (case p
+    (:mutating-p
+     ;; If V is not constant, we can still assert that the operation is
+     ;; identity.
+     ;; PINVROTATE-INTO calls PINVROTATE-IDENTITY-P-INTO again anyway,
+     ;; which will catch the situation where the axis is the zero
+     ;; vector.
+     (or (not (and (constantp angle) (pinvrotate-identity-p-into
+                                      (if (constantp v) (eval v) #(0 0 1))
+                                      (eval angle))))
+         (eval/mutating-p f)))
+    (t
+     ;; SBCL seems to detect the proper type for the angle to ensure the
+     ;; the transcendental functions return the proper types (and not
+     ;; just single-float) when the angle is constant.
+     ;; Otherwise, to coerce the angle, would require Trucler to query
+     ;; the element type of P.
+     `(progn (pinvrotate-into ,p ,v ,angle) ,f))))
+
+;;; Multiple orients would have to be converted into rotations.
+;;; Though multiple orients along certain axes could be combined.
+;;;
+;;; If the toplevel form, i.e., COMPILING, gets a way to declare the
+;;; types, we could check the types at compiletime with Trucler instead
+;;; of with LOCALLY.
+(defmacro orient (p f v)
+  (case p
+    (:mutating-p
+     (or (not (and (constantp v) (pinvorient-identity-p-into (eval v))))
+         (eval/mutating-p f)))
+    (t `(progn (pinvorient-into ,p ,v) ,f))))
 
 ;;;** Primitive shapes
 
@@ -971,21 +1256,149 @@ The unit cell is of size 1×1×1."
   (equation function)
   (generate-sdf function))
 
+;;; Can parse forms consisting only of function or lambda calls, so use
+;;; a lambda to have access to macros.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun function-call-form-p (form)
+    (destructuring-bind (head . rest) form
+      (declare (ignore rest))
+      (or (and (consp head)
+               (eq 'lambda (first head)))
+          (and (symbolp head)
+               (fboundp head)
+               (not (macro-function head))
+               (not (special-operator-p head))))))
+
+  (defun collect-free-variables (form)
+    (labels ((recur (form)
+               (unless (function-call-form-p form)
+                 (error "Cannot detect free variables in ~S." form))
+               (destructuring-bind (head . rest) form
+                 (declare (ignore head))
+                 (loop for form in rest
+                       nconc (cond ((consp form) (recur form))
+                                   ((and (symbolp form) (not (constantp form))) `(,form))
+                                   (t nil))))))
+      (remove-duplicates (recur form))))
+
+  (defun unquote-free-variables (form keep-quoted)
+    (labels ((recur (form)
+               (unless (function-call-form-p form)
+                 (error "Escaped form ~S is not a function call." form))
+               (destructuring-bind (head . rest) form
+                 ``(,',head
+                    ,,@(loop for form in rest
+                             collect (cond ((consp form) (recur form))
+                                           ((find form keep-quoted) `',form)
+                                           (t form)))))))
+      (recur form))))
+
+#+(or) (unquote-free-variables '(* x y) '(x))
+
 ;;; TODO Describe the grammar of OPERATION.
-;;; Use the IDENTITY operation to escape function calls from the DSL.
-;;; Hmm, there might not be any grammar to describe anymore, except for
-;;; the IDENTITY thing.
 ;;;
-;;; Orientations of specific SDFs could be detected, like for cylinders,
-;;; to make a more optimized SDF.
-;;; Could also optimize chained rotations, etc.
+;;; Limitation on escaped form evaluation:
 ;;;
-;;; In order to add the (SAFETY 0) declaration to the SDF, we would need
-;;; to explicitly CHECK-TYPE the input point rather than relying on the
-;;; declaration to signal an error.
-;;; The other arguments are checked, so it might be feasible.
-;;; Or, add the :OPTIMIZE keyword parameter.
-(defmacro expanding (options aliases &body body)
+;;; Currently they are not evaluated in the right order, so they had
+;;; best be free of side effects.
+;;;
+;;; Limitation on treating outer anonymous functions as function forms
+;;; (hopefully fixable):
+;;;
+;;; We cannot currently pass outer variables that are functions to be
+;;; treated as a function operation, e.g.:
+;;;
+;;;   (funcall (let ((f #'sphere)) (sdf-lambda (p) (offset f 1))) #(0 0 0)) ; error
+;;;   (funcall (let ((f #'sphere)) (sdf-lambda (p) (move f #(1 0 0)))) #(0 0 0)) ; function
+;;;
+;;; In particular, it is currently difficult to pass an anonymous SDF
+;;; lambda to another SDF lambda.
+;;; Currently, the only way to do so is to define a named SDF lambda via
+;;; DEFINE-SDF.
+;;;
+;;; A few options are available to deal with this.
+;;;
+;;; We could special-case CL:FUNCALL, or some other symbol, to treat its
+;;; argument as a function.
+;;; This could have been used to handle CL:FUNCTION and CL:QUOTE
+;;; transparently too, as in (FUNCALL #'SPHERE) and (FUNCALL 'SPHERE).
+;;; It is the most general method.
+;;;
+;;; In order to pass anonymous SDF lambdas to an SDF lambda, we could
+;;; have NAMED-SDF-LAMBDA, which would be like DEFINE-SDF but using FLET
+;;; instead, or specially recognize SDF-LAMBDA as a function form (and
+;;; while at it, LAMBDA too).
+;;;
+;;; Actually, there is another way: #'sphere right now is identical to
+;;; (sphere), so maybe we could reuse FUNCTION to detect anonymous
+;;; functions.
+;;; It would just clash with usual Lisp expectations.
+;;;
+;;; Ah, actually, the FUNCTION and QUOTE syntax are limited in that they
+;;; cannot be passed extra arguments, like in (foo x) -> (foo point x).
+;;; This should probably be fixed.
+;;; And then FUNCTION and QUOTE rejected, so that no special CL symbols
+;;; are recognized, so as not to give more priority to them (I had
+;;; considered escaping any forms starting with a CL symbol for the
+;;; escaped form syntax, but it would be unfair to user symbols).
+;;;
+;;; My original comment on allowing QUOTE and FUNCTION is as follows,
+;;; but it is evidently wrong, because all I need to allow late binding
+;;; is a new operation that handles QUOTE, FUNCTION and local functions:
+;;;
+;;; QUOTE must be a special operation (i.e., not implemented as a
+;;; user-defined macro and thus not passed the initial point argument)
+;;; lest there be no way to specify late binding of a function, and to be
+;;; consistent, FUNCTION is a special operation too.
+;;; In other words #'fun is identical to (fun), but 'fun is not.
+;;;
+;;; Er, FUNCTION is the one that has to be implemented specially, since
+;;; (FUNCTION (FOO SETF)) is allowed and would be detected as an
+;;; operation.
+;;;
+;;; Locally redefining CL symbols is explicitly allowed, such that
+;;; you can have, e.g., asterisk for intersection, so don't bother
+;;; forbidding FUNCTION and QUOTE.
+;;; It is less advisable to redefine them than other symbols, though.
+;;;
+;;; QUOTE could be handled transparently as the other operations,
+;;; because it would be treated as a function since it cannot take forms as arguments,
+;;; and cannot take more than o
+;;;
+;;; Limitation on lambda list syntax (easily fixable, just don't need it
+;;; yet):
+;;;
+;;; The SDF lambda list cannot contain any lambda list keywords,
+;;; just because I haven't bothered implementing it yet.
+;;;
+;;; Limitation on escaped forms (won't fix):
+;;;
+;;; They do not support any macros, because a code walker would be a
+;;; large dependency, and anyway escaped forms are meant for simple math
+;;; operations because they have to be evaluated each time they appear
+;;; and thus are ideally CONSTANTP (we cannot move them out of the
+;;; lambda's body because they could have side effects).
+;;; Also, using an escaped LAMBDA allows macros, it is just unwieldy,
+;;; and guaranteed to not be CONSTANTP because it has to be called in
+;;; case of side effects, and also such complex operations are better
+;;; bound separately.
+;;; (For escaped forms containing lambda arguments, the &aux syntax will
+;;; have to be supported.)
+;;;
+;;; Actually, it would be possible to extend the escaped form syntax to
+;;; say when it should be extracted from the lambda, but the added
+;;; complexity is not worth it when users can do so manually.
+;;;
+;;; Limitation on :COPY-POINT-P technique of mutation detection:
+;;;
+;;; The design feels like a kluge.
+;;;
+;;; Limitation on the indentation of local operations:
+;;;
+;;; They are optional, but this means that they cannot be automatically
+;;; indented further than the operation itself.
+;;; Oh well.
+(defmacro expand-sdf-lambda (lambda-list &body body)
   "Return the SDF corresponding to OPERATION.
 
 ```cl-transcript
@@ -1007,223 +1420,286 @@ The unit cell is of size 1×1×1."
           (funcall f #(1.5d0 0d0 0d0)))))
 ;;; => (-0.5d0 -1.0d0 -1.0d0 0.0d0 0.0d0)
 ```"
-  (flet ((parse-args (operation required-args actual-args)
-           (loop with var = nil
-                 with actual-arg = nil
-                 for (kind required-arg) on required-args by #'cddr
-                 do (check-type kind (member :scalar :vector :scalar-or-vector))
-                    (check-type required-arg (and symbol (not null)))
-                 when (endp actual-args)
-                   do (error "~A operation requires ~A arguments." operation required-args)
-                 do (setf var (gensym (string required-arg))
-                          actual-arg (pop actual-args))
-                 collect var into vars
-                 collect `(,var ,actual-arg) into bindings
-                 collect `(check-type ,var ,(ecase kind
-                                              (:scalar 'real)
-                                              (:vector '(vector * 3))
-                                              (:scalar-or-vector '(or real (vector * 3)))))
-                   into type-checks
-                 finally (unless (endp actual-args)
-                           (error "~A operation contains trailing arguments ~S." operation actual-args))
-                         (return (values vars bindings type-checks)))))
-    ;; Explicit DESTRUCTURING-BIND to fix indentation.
-    (destructuring-bind (&key (scalar-type ''real)) options
-      (let ((aliases (reverse aliases)) ; so that later take precedence
-            (bindings nil)
-            (type-checks nil)
-            (counter 0)
-            (point (gensym (string 'point))))
-        (macrolet ((with-args (operation vars args &body body)
-                     (let ((var-names (gensym (string 'var-names)))
-                           (local-bindings (gensym (string 'local-bindings)))
-                           (local-type-checks (gensym (string 'local-type-checks))))
-                       `(multiple-value-bind (,var-names ,local-bindings ,local-type-checks)
-                            (parse-args ,operation ',vars ,args)
-                          (destructuring-bind (,@(remove-if #'keywordp vars)) ,var-names
-                            (prog1 ,@body
-                              ;; Evaluate arguments following the SDF
-                              ;; after any arguments following inner SDFs.
-                              (loop for binding in ,local-bindings
-                                    do (push binding bindings))
-                              (loop for type-check in ,local-type-checks
-                                    do (push type-check type-checks))))))))
-          (labels ((mutating-p (operation)
-                     (destructuring-bind (operation function . args)
-                         (if (consp operation) operation `(identity ,operation))
-                       (declare (ignore args))
-                       (let ((cell (assoc operation aliases)))
-                         (unless (null cell)
-                           (destructuring-bind (alias* operation*) cell
-                             (declare (ignore alias*))
-                             (setf operation operation*))))
-                       (case operation
-                         ((identity function complement offset shell)
-                          (and (listp function) (mutating-p function)))
-                         ((union intersection difference) nil)
-                         ((move scale rotate orient) t)
-                         (t (error "SDF operation ~S is unknown." operation)))))
-                   (recur (operation) ; has side effects from WITH-ARGS, so call only once per form
-                     (destructuring-bind (operation function . args)
-                         (if (consp operation) operation `(identity ,operation))
-                       (let ((cell (assoc operation aliases)))
-                         (unless (null cell)
-                           (destructuring-bind (alias* operation*) cell
-                             (declare (ignore alias*))
-                             (setf operation operation*))))
-                       (case operation
-                         (identity
-                          (when (null function)
-                            (error "NIL is not a function."))
-                          (with-args 'identity () args
-                            (cond
-                              ((and (consp function) (eq 'function (first function)))
-                               (destructuring-bind (function . args) (rest function)
-                                 (unless (endp args)
-                                   (error "FUNCTION operator contains trailing arguments ~S." args))
-                                 ``(,',function ,',point)))
-                              (t
-                               (let ((var (gensym (if (symbolp function)
-                                                      (string function)
-                                                      (format nil "~A~A-" 'fn
-                                                              (prog1 counter
-                                                                (incf counter)))))))
-                                 (push `(,var ,function) bindings)
-                                 ``(funcall ,,var ,',point))))))
-                         (function
-                          (when (null function)
-                            (error "NIL is not a function."))
-                          (with-args 'function () args
-                            ``(,',function ,',point)))
-                         (complement
-                          (with-args 'complement () args
-                            ``(- ,,(recur function))))
-                         (union
-                          ``(min (with-point (,',point ,,(mutating-p function))
-                                   ,,(recur function))
-                             ,,@(mapcar (lambda (operation)
-                                          ``(with-point (,',point ,,(mutating-p operation))
-                                              ,,(recur operation)))
-                                        args)))
-                         (intersection
-                          ``(max (with-point (,',point ,,(mutating-p function))
-                                   ,,(recur function))
-                             ,,@(mapcar (lambda (operation)
-                                          ``(with-point (,',point ,,(mutating-p operation))
-                                              ,,(recur operation)))
-                                        args)))
-                         (difference
-                          ``(max (with-point (,',point ,,(mutating-p function))
-                                   ,,(recur function))
-                             ,,@(mapcar (lambda (operation)
-                                          ``(with-point (,',point ,,(mutating-p operation))
-                                              (- ,,(recur operation))))
-                                        args)))
-                         (offset        ; morphological dilation
-                          (with-args 'offset (:scalar d) args
-                            ``(- ,,(recur function) ,,d)))
-                         (shell
-                          (with-args 'shell (:scalar d) args
-                            ``(- (abs ,,(recur function)) ,(/ ,d 2))))
-                         (move
-                          ;; Could constant-fold moving by 0, but it does not seem worth it.
-                          (with-args 'move (:vector d) args
-                            ``(progn
-                                (pinvmove-into ,',point ,,d)
-                                ,,(recur function))))
-                         (scale
-                          ;; Could constant-fold scaling by 1, but it does not seem worth it.
-                          (with-args 'scale (:scalar-or-vector k) args
-                            (let ((form (recur function)))
-                              `(if (vectorp ,k)
-                                   (cond ((every #'zerop ,k) (error "Cannot scale by 0."))
-                                         (t `(progn
-                                               (pinvscale3-into ,',point ,,k)
-                                               (* ,,form ,(min (aref ,k 0) (aref ,k 1) (aref ,k 2))))))
-                                   (cond ((zerop ,k) (error "Cannot scale by 0."))
-                                         (t `(progn
-                                               (pinvscale1-into ,',point ,,k)
-                                               (* ,,form ,,k))))))))
-                         (rotate
-                          (with-args 'rotate (:vector v :scalar angle) args ; angle in radians
-                            (let ((form (recur function))
-                                  (vx `(aref ,v 0))
-                                  (vy `(aref ,v 1))
-                                  (vz `(aref ,v 2)))
-                              `(cond
-                                 ((every #'zerop ,v) (error "Cannot rotate about the zero vector."))
-                                 ((zerop ,angle) ,form)
+  (unless (loop for arg in lambda-list
+                always (typep arg '(and symbol (not (member &optional &rest &key &allow-other-keys &aux)))))
+    (error "Full lambda list syntax is currently unsupported."))
+  ;; TODO: syntax check local-operations here
+  (let ((local-operations (if (listp (caar body)) (reverse (pop body)) nil)) ; reverse so that later take precedence
+        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil))
+        (with-point (gensym (string 'with-point))))
+    (destructuring-bind (point . lambda-list-rest) lambda-list
+      (declare (ignore lambda-list-rest))
+      (labels ((operation-form-p (form) ; not a standard Lisp form, but a special, operation form
+                 (and (consp form)
+                      (not (consp (first form)))))
+               (escaped-form-p (form)
+                 (cond ((and (consp form) (consp (first form)))
+                        (cond ((endp (rest form)))
+                              (t (error "Trailing material in escaped ~S." form))))
+                       (t nil)))
+               ;; A higher-order operation is an operation that is not a function operation form.
+               ;; TODO: Maybe call this hop-form-p and inverse all the code below.
+               (function-form-p (form)
+                 (and (operation-form-p form)
+                      (destructuring-bind (name . args) form
+                        (case name
+                          ;; Check FUNCTION explicitly lest (FUNCTION (SETF FOO)) be treated
+                          ;; as a non-function operation.
+                          ((function quote)
+                           (cond ((endp args) (error "Missing argument in ~S." form))
+                                 ((endp (rest args)) t)
+                                 (t (error "Too many arguments in ~S." form))))
+                          (t
+                           (notany #'operation-form-p (rest form)))))))
+               (lambda-arg-p (arg)
+                 (and (symbolp arg) (find arg lambda-list)))
+               ;; Maybe better name for 'operation arg'?
+               ;; It's basically a non-operation form.
+               (unquote-operation-arg (arg)
+                 (cond ((escaped-form-p arg)
+                        (unquote-free-variables (first arg) lambda-list))
+                       ((lambda-arg-p arg) `',arg)
+                       (t arg)))
+               (unevaluatable-operation-arg-p (arg)
+                 (if (escaped-form-p arg)
+                     (some #'lambda-arg-p (collect-free-variables (first arg)))
+                     (lambda-arg-p arg)))
+               (expand-local-operation (form local-operations)
+                 (destructuring-bind (name . args) form
+                   (let ((entry (loop until (endp local-operations)
+                                      do (let ((entry (pop local-operations)))
+                                           (when (eq name (car entry))
+                                             (return entry))))))
+                     (if (null entry) form
+                         (destructuring-bind (name definition) entry
+                           (cond ((atom definition)
+                                  (unless (and (symbolp definition) (not (constantp definition)))
+                                    (error "~S is not the name of an operation." definition))
+                                  (expand-local-operation (cons definition args) local-operations))
                                  (t
-                                  ;; The angle needs to be negated for the inverse rotation.
-                                  ;; Also, coerce it to ensure the transcendental functions return
-                                  ;; the proper types.
-                                  ;; Though SBCL seems to detect the proper types even without the coercion.
-                                  ;; In the other operations, the arguments clearly undergo contagion.
-                                  ,(let ((angle `(coerce (- ,angle) ,scalar-type)))
-                                     ``(progn
-                                         ,(cond
-                                            ((and (zerop ,vy) (zerop ,vz)) `(protate/x-into ,',point ,(* ,angle (signum ,vx))))
-                                            ((and (zerop ,vx) (zerop ,vz)) `(protate/y-into ,',point ,(* ,angle (signum ,vy))))
-                                            ((and (zerop ,vx) (zerop ,vy)) `(protate/z-into ,',point ,(* ,angle (signum ,vz))))
-                                            (t `(protate-into ,',point ,,v ,,angle)))
-                                         ,,form)))))))
-                         (orient
-                          (with-args 'rotate (:vector v) args
-                            (let ((form (recur function))
-                                  (vx `(aref ,v 0))
-                                  (vy `(aref ,v 1))
-                                  (vz `(aref ,v 2)))
-                              `(cond
-                                 ((every #'zerop ,v) (error "Cannot orient along the zero vector."))
-                                 ((and (zerop ,vx) (zerop ,vy) (plusp ,vz)) ,form)
-                                 (t
-                                  `(progn
-                                     ,(cond
-                                        ((and (plusp ,vx) (zerop ,vy) (zerop ,vz)) `(porient/-x-into ,',point))
-                                        ((and (minusp ,vx) (zerop ,vy) (zerop ,vz)) `(porient/+x-into ,',point))
-                                        ((and (zerop ,vx) (plusp ,vy) (zerop ,vz)) `(porient/-y-into ,',point))
-                                        ((and (zerop ,vx) (minusp ,vy) (zerop ,vz)) `(porient/+y-into ,',point))
-                                        ((and (zerop ,vx) (zerop ,vy) (plusp ,vz)) `(porient/-z-into ,',point))
-                                        (t `(porient-into ,',point ,,v))) ; XXX negate?? pinvorient-into??
-                                     ,,form))))))
-                         (t
-                          (error "SDF operation ~S is unknown." operation))))))
-            (destructuring-bind (operation) body
-              (let ((form (recur operation)))
-                `(let (,@(reverse bindings))
-                   ,@(reverse type-checks)
-                   `(lambda (,',point)
-                      (declare (optimize speed)
-                               ((simple-array ,,scalar-type (3)) ,',point))
-                      (macrolet ((with-point ((point copy-p) &body body)
-                                   (if copy-p
-                                       `(let ((,point (copy-seq ,point)))
-                                          (declare (dynamic-extent ,point))
-                                          ,@body)
-                                       `(progn ,@body))))
-                        (with-point (,',point ,,(mutating-p operation))
-                          ,,form))))))))))))
+                                  (unless (null args)
+                                    ;; TODO: Find better name than 'non-alias'.
+                                    (error "Non-alias local operations, here ~S, cannot take arguments." name))
+                                  definition)))))))
+               (expand-local-operations-recursively (form)
+                 (let ((form (expand-local-operation form local-operations)))
+                   (if (function-form-p form) form
+                       (destructuring-bind (name . args) form
+                         (cons name
+                               (loop for arg in args
+                                     collect (if (not (operation-form-p arg)) arg
+                                                 (expand-local-operations-recursively arg))))))))
+               ;; This is tricky.
+               ;;
+               ;; The (optimal) definitions of operations which need to
+               ;; transform the point — before passing it to a signed
+               ;; distance function — mutate it in-place, because in a
+               ;; sequence of such operations, we need only protect the
+               ;; point at the start.
+               ;; However, if an operation is applied to two or more
+               ;; operations, at least one of which is mutating, we need
+               ;; to protect the point again.
+               ;;
+               ;; In other words, we want to know whether an operation
+               ;; tree is mutating, and thus this function is called, in
+               ;; only two situations: at the top of the initial tree,
+               ;; i.e., on the very first operation form; and at the top
+               ;; of each branch, i.e., child operation, of a branching
+               ;; operation, i.e., one containing two or more child
+               ;; operation forms.
+               ;;
+               ;; This means we can stop descending as soon as we know
+               ;; an operation is mutating, and also when an operation
+               ;; is branching, because we can rely on getting called on
+               ;; each of the branches elsewhere.
+               ;;
+               ;; The implementations of the operations cannot protect
+               ;; the point because they cannot know whether the point
+               ;; has been previously protected (modulo passing
+               ;; additional information to them somehow).
+               ;; However, functions, i.e., operations without any child
+               ;; operations, must protect the point, because they are
+               ;; assumed to not mutate it.
+               ;;
+               ;; TODO: So I think that if we have a branching op,
+               ;; we don't need to recursively call the :mutating-p form.
+               ;; In the macro impls themselves.
+               ;; Which means when branching, we don't need to expand further,
+               ;; because the function forms will not get called.
+               ;;
+               ;; FIXME So I changed something:
+               ;; now the operations themselves have to call themselves, because
+               ;; otherwise any constant folding operations they do will not get taken into
+               ;; account; they'd have to expand out and replace the mutation-tree.
+               ;; Basically that's annoying, and for now it works.
+               ;; Eventually I might think of a better way, but the current way is nice in that
+               ;; the user need not do anything specific except define the macro.
+               ;; I will say the implementation is internal and that users are advised
+               ;; not to define their own operations.
+               ;; Later, when I have some define-op macro, I can provide one name to it
+               ;; and then users will be able to call the operation just by that name directly.
+               ;; It comes to the same I guess.
+               ;;
+               ;; Ok, when :mutating-p, we say only whether the operation itself is mutating.
+               ;; Doesn't say anything about its children.
+               ;; The problem is when the macro folds itself, we don't get
+               ;; access to that here.
+               ;; I think it might be simpler to provide a fun version...
+               ;; Or some other way to register operations...
+               ;; Or some way to define operations that does this all automatically.
+               ;; That operation could take a mutating-p version of the op and a non.
+               ;; To define the final macros.
+               ;; Then whether internally it is two functions stored in a hash table,
+               ;; or just the one macro, is up to the implementation.
+               ;; So say that the current implementation of ops is internal, not to be touched.
+               (expand-operation (form &optional produce-mutation-tree-p)
+                 (destructuring-bind (name . args) form
+                   (if (function-form-p form)
+                       (case name
+                         (function ``(,',(first args) ,',point))
+                         (quote ``(funcall ',',(first args) ,',point))
+                         (t ``(,',name ,',point ,,@(loop for arg in args
+                                                         collect (unquote-operation-arg arg)))))
+                       ;; Insert :MUTATING-P only in higher-order operations, because after expanding
+                       ;; the escape forms, higher-order operations can be detected only by the presence
+                       ;; of :MUTATING-P.
+                       ;;
+                       ;; Higher-order operation is one that can modify a function.
+                       ``(,',name
+                          ,',(if produce-mutation-tree-p :mutating-p point)
+                          ,,@(loop with branching-operation-p = (> (count-if #'operation-form-p args) 1)
+                                   for arg in args
+                                   collect (cond ((operation-form-p arg)
+                                                  (if branching-operation-p
+                                                      ;; No need for mutation tree because
+                                                      ;; if will be produced at each branch in
+                                                      ;; the /WITH-POINT version.
+                                                      ;; And branching operations don't call their child operations.
+                                                      (if produce-mutation-tree-p nil
+                                                          (expand-operation/with-point arg))
+                                                      (expand-operation arg produce-mutation-tree-p)))
+                                                 (t (unquote-operation-arg arg))))))))
+               (expand-operation/with-point (operation)
+                 (if (function-form-p operation)
+                     (expand-operation operation)
+                     ;; KLUGE: substitute any unevaluatable arguments with the point variable
+                     ;; because it is a lambda argument and thus will not be unquoted.
+                     ;; Then the macro operations test it via CONSTANTP and will ignore it
+                     ;; if possible.
+                     ;; This is useful in situations where the operation need not evaluate
+                     ;; all its arguments to determine if it is an identity operation,
+                     ;; like ROTATE.
+                     `(if (eval ,(expand-operation
+                                  (cons (first operation)
+                                        (substitute-if point #'unevaluatable-operation-arg-p
+                                                       (rest operation)))
+                                  t))
+                          `(,',with-point (,',point)
+                             ,,(expand-operation operation))
+                          ,(expand-operation operation)))))
+        (destructuring-bind (operation) body
+          (let ((operation (expand-local-operations-recursively operation)))
+            ;; We need the double quoting to be able to constantly evaluate outer bindings, so
+            ;; this macro cannot be defined to produce just the inner body, lest we walk it
+            ;; again in SDF-LAMBDA, which would defeat the purpose of producing the body.
+            ``(lambda ,',lambda-list
+                ,@',(if (null declarations) '() `(,declarations))
+                (macrolet ((,',with-point ((point) &body body)
+                             `(let ((,point (copy-seq ,point)))
+                                (declare (dynamic-extent ,point))
+                                ,@body)))
+                  ,,(expand-operation/with-point operation)))))))))
 
-;;; Rationale on the name: COMPILE takes a quoted form, but here it is
-;;; called COMPILING, so it would suggest that the form is not quoted.
-;;; It doesn't need to be quoted because we don't need to insert
-;;; anything into it.
-;;; Furthermore, it does compile the SDF.
+;;; Functions cannot be passed F arguments, i.e., they cannot depend on
+;;; the evaluation of another piece of code that uses the point, because
+;;; that F has to be passed unevaluated.
+;;; In other words, we know that we will never pass :mutating-p to a
+;;; function because it will not have any cons arguments except those
+;;; escaped.
 ;;;
-;;; Note that if exporting from Cesogen, this should be COMPILING-SDF.
-(defmacro compiling (options aliases &body body)
-  `(values (compile nil (expanding ,options ,aliases ,@body))))
+;;; In other words, functions must not modify the point (that's natural,
+;;; anyway).
+;;; If they wish to, then they must be defined as macros.
+;;;
+;;; The main advantage of the :mutating-p method is that we don't need
+;;; to register any operations.
+;;; All the behavior is handled by one macro per operation, so no need
+;;; to export any additional stuff.
+;;;
+;;; TODO: Mutating-p good name?
+;;; Should it be identity-p?
+;;; Note that it's the point that will be mutated.
 
+;;; Uhh, if I always provide the args and the ops,
+;;; then maybe call it like sdf:lambda-sdf,
+;;; sdf:define-sdf.
 
-;;; Keep original name while I decide on COMPILE-SDF, COMPILE, or
-;;; something else.
+(defmacro sdf-lambda (lambda-list &body body)
+  `(values (compile nil (expand-sdf-lambda ,lambda-list ,@body))))
+
+(defmacro define-sdf (name lambda-list &body body)
+  `(progn
+     (defun ,name ,lambda-list)
+     (values (compile ',name (expand-sdf-lambda ,lambda-list ,@body)))))
+
+;;; For any DSL, e.g., this one and Hierax's, it is important to allow
+;;; the user to customize it, to make it more convenient to use.
+;;; With these options, the user can define their own DSL without this
+;;; package having to provide a definer macro.
+;;;
+;;; With this, I think the Lisp DSL can compete in verbosity with the
+;;; others, especially if I give keyword args to the constructors.
+(defmacro expand-sdf-lambda* (lambda-list &body body)
+  (let ((local-operations (if (listp (caar body)) (pop body) nil)))
+    `(expand-sdf-lambda ,lambda-list
+       ((f* intersection) ; netgen does *+- for intersection, union, difference
+        (f+ union)
+        (f- difference)
+        ($ offset)
+        (@ shell)
+        (.+ move)
+        (.* scale)
+        ,@local-operations)
+       (declare (optimize speed)
+                ((simple-array double-float (3)) ,(first lambda-list)))
+       ,@body)))
+
+(defmacro sdf-lambda* (lambda-list &body body)
+  (let ((local-operations (if (listp (caar body)) (pop body) nil)))
+    `(sdf-lambda ,lambda-list
+       ((f* intersection) ; netgen does *+- for intersection, union, difference
+        (f+ union)
+        (f- difference)
+        ($ offset)
+        (@ shell)
+        (.+ move)
+        (.* scale)
+        ,@local-operations)
+       (declare (optimize speed)
+                ((simple-array double-float (3)) ,(first lambda-list)))
+       ,@body)))
+
+(defmacro define-sdf* (name lambda-list &body body)
+  (let ((local-operations (if (listp (caar body)) (pop body) nil)))
+    `(define-sdf ,name ,lambda-list
+       ((f* intersection) ; netgen does *+- for intersection, union, difference
+        (f+ union)
+        (f- difference)
+        ($ offset)
+        (@ shell)
+        (.+ move)
+        (.* scale)
+        ,@local-operations)
+       (declare (optimize speed)
+                ((simple-array double-float (3)) ,(first lambda-list)))
+       ,@body)))
+
 ;;;
 ;;; To silence warnings via DECLARE, would need to put the DECLARE form
-;;; into EXPAND-SDF's lambda.
+;;; into SDF-LAMBDA.
 (defmacro make-sdf (operation)
   `(let ((*error-output* (make-broadcast-stream)))
-     (values (compile nil (expanding (:scalar-type 'double-float) ,operation)))))
-
+     (values (compile nil (sdf-lambda* (point) ,operation)))))
 
 ;;; TODO Mention which operations are inexact.
 
@@ -1235,55 +1711,57 @@ The unit cell is of size 1×1×1."
      (define-compiler-macro ,name ,args
        `(make-sdf (,',name ,,@args)))))
 
-(define-foperation identity (f) "Return F.")
-(define-foperation complement (f) "Return the complement of F.")
-(define-foperation offset (f d) "Return the morphological dilation of F by D.")
-(define-foperation shell (f d) "Return the shell of F of thickness D.")
-(define-foperation move (f d) "Return the translation of F by D.")
-(define-foperation scale (f k) "Return the scaling of F by K.")
-(define-foperation rotate (f v angle) "Return the rotation of F about axis V by ANGLE radians.")
-(define-foperation orient (f v) "Return the orientation of F along axis V.")
+#+(or)
+(progn
+  (define-foperation identity (f) "Return F.")
+  (define-foperation complement (f) "Return the complement of F.")
+  (define-foperation offset (f d) "Return the morphological dilation of F by D.")
+  (define-foperation shell (f d) "Return the shell of F of thickness D.")
+  (define-foperation move (f d) "Return the translation of F by D.")
+  (define-foperation scale (f k) "Return the scaling of F by K.")
+  (define-foperation rotate (f v angle) "Return the rotation of F about axis V by ANGLE radians.")
+  (define-foperation orient (f v) "Return the orientation of F along axis V.")
 
-(defun union (f1 &rest fs)
-  "Return the approximate union of F1 and FS."
-  (declare (dynamic-extent fs))
-  (if (endp fs) f1
-      (let ((f2 (pop fs)))
-        (if (endp fs) (make-sdf (union f1 f2))
-            (let ((f3 (pop fs)))
-              (if (endp fs) (make-sdf (union f1 f2 f3))
-                  (apply #'union (make-sdf (union f1 f2 f3)) fs)))))))
+  (defun union (f1 &rest fs)
+    "Return the approximate union of F1 and FS."
+    (declare (dynamic-extent fs))
+    (if (endp fs) f1
+        (let ((f2 (pop fs)))
+          (if (endp fs) (make-sdf (union f1 f2))
+              (let ((f3 (pop fs)))
+                (if (endp fs) (make-sdf (union f1 f2 f3))
+                    (apply #'union (make-sdf (union f1 f2 f3)) fs)))))))
 
-(define-compiler-macro union (f1 &rest fs)
-  `(make-sdf (union ,f1 ,@fs)))
+  (define-compiler-macro union (f1 &rest fs)
+    `(make-sdf (union ,f1 ,@fs)))
 
-(defun intersection (f1 &rest fs)
-  "Return the approximate intersection of F1 and FS."
-  (declare (dynamic-extent fs))
-  (if (endp fs) f1
-      (let ((f2 (pop fs)))
-        (if (endp fs) (make-sdf (intersection f1 f2))
-            (let ((f3 (pop fs)))
-              (if (endp fs) (make-sdf (intersection f1 f2 f3))
-                  (apply #'intersection (make-sdf (intersection f1 f2 f3)) fs)))))))
+  (defun intersection (f1 &rest fs)
+    "Return the approximate intersection of F1 and FS."
+    (declare (dynamic-extent fs))
+    (if (endp fs) f1
+        (let ((f2 (pop fs)))
+          (if (endp fs) (make-sdf (intersection f1 f2))
+              (let ((f3 (pop fs)))
+                (if (endp fs) (make-sdf (intersection f1 f2 f3))
+                    (apply #'intersection (make-sdf (intersection f1 f2 f3)) fs)))))))
 
-(define-compiler-macro intersection (f1 &rest fs)
-  `(make-sdf (intersection ,f1 ,@fs)))
+  (define-compiler-macro intersection (f1 &rest fs)
+    `(make-sdf (intersection ,f1 ,@fs)))
 
-(defun difference (f1 &rest fs)
-  "Return the approximate difference of FS.
+  (defun difference (f1 &rest fs)
+    "Return the approximate difference of FS.
 Any FS beyond the first are subtracted from the result of the first
 difference."
-  (declare (dynamic-extent fs))
-  (if (endp fs) f1
-      (let ((f2 (pop fs)))
-        (if (endp fs) (make-sdf (difference f1 f2))
-            (let ((f3 (pop fs)))
-              (if (endp fs) (make-sdf (difference f1 f2 f3))
-                  (apply #'difference (make-sdf (difference f1 f2 f3)) fs)))))))
+    (declare (dynamic-extent fs))
+    (if (endp fs) f1
+        (let ((f2 (pop fs)))
+          (if (endp fs) (make-sdf (difference f1 f2))
+              (let ((f3 (pop fs)))
+                (if (endp fs) (make-sdf (difference f1 f2 f3))
+                    (apply #'difference (make-sdf (difference f1 f2 f3)) fs)))))))
 
-(define-compiler-macro difference (f1 &rest fs)
-  `(make-sdf (difference ,f1 ,@fs)))
+  (define-compiler-macro difference (f1 &rest fs)
+    `(make-sdf (difference ,f1 ,@fs))))
 
 ;;; PARSE-NUMBER returns two values: the parsed number or NIL if the
 ;;; number is invalid, and the index in STRING that it stopped parsing

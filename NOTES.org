@@ -1,7 +1,101 @@
-# SPDX-FileCopyrightText: Copyright (c) 2023 Paul A. Patience <paul@apatience.com>
+# SPDX-FileCopyrightText: Copyright (c) 2023, 2025 Paul A. Patience <paul@apatience.com>
 # SPDX-License-Identifier: MIT
 
 #+title: Notes for Cesogen
+
+* TODO For SDF DSL
+** Next
+- Rename to :COPY-POINT-P.
+- Check phone notes for more comments.
+- Actually need to move the bindings of escaped forms to inner bindings,
+  because otherwise they evaluate in the wrong order.
+  (Not really urgent lol.)
+  This is required only for escaped forms, because other forms are vars and thus constant.
+  But OH NO what does that mean for the compiler optimizations?
+  I'd need to ensure they are side-effect free, otherwise we cannot do ((- bla)).
+
+  Can we check somehow in the body of SDF-LAMBDA whether the unescaped
+  escape form is constant and then don't bother binding it separately?
+  Because if it is not constant, then anyway it needs to be moved to the
+  inner bindings, the issue is that if it is constant and moved to the
+  inner bindings, I think it cannot optimize (test that!).
+
+  This means a code walker is truly useless.
+
+- How can I pass local variable function. Actually,
+  just realized that #' and ' are limited because they cannot pass extra args.
+  So they are "useless".
+  The best would be to have (sphere [x]) and
+  (funcall #'foo/'foo [x]),
+  with possibly a better name.
+  Too bad, I liked the simple syntax.
+
+
+- Fixup the comments.
+- Clean up the random code below everywhere (and the bugs)
+- Check local-operations syntax?
+- Drop sphere*, no?
+  Just have sphere which takes args, possibly.
+
+- Make one massive form which tests all the parts of the macro.
+** TODO Is :mutating-p the best I can come up with...?
+I guess it doesn't matter if the DSL macro implementation is weird, as
+long as the macro impls can be decent.
+** TODO &aux bindings
+Right now, if we want a complex operation within the escape forms that
+depends only on outer variables, we can bind them in a let in the outer.
+That's preferable to leaving the complex operation in the escape form,
+because except in the simple cases where the form is constant, like
+basic arithmetic (which incidentally is what the escape form syntax
+should be used for), it cannot be constant-folded and also will be
+called each time.
+
+If we want a complex operation that depends on inner variables, i.e.,
+lambda args, we have to put them in the escape forms for now, because
+there is no way to bind them once.
+Eventually, should add support for &aux bindings in sdf-lambda, so that
+we can, without adding extra syntax.
+
+For this, just need to parse the lambda-list.
+Can use the code I wrote in cartulary.
+
+** SOMEDAY Add define-op and local operation definitions with args
+These need to be sure they do not reevaluate the args.
+Though note that any escape syntax *will* be reevaluated, since it is a
+macro, and only the args passed to the macro should be protected.
+(Just like currently the plain replacements repeat the escape syntax.)
+Now, if the escape syntax is provided as the argument, that's fine.
+But if the macro contains escape syntax, that's the issue.
+So it had better be basic.
+If the macro needs some complicated escape syntax for some reason, it
+will probably have to be implemented manually via defmacro.
+
+** CANCELED Expand escape form support
+Like more than just function calls.
+This is useless because we can just call a lambda, or define a function outside
+and call it.
+Since with more complex forms, they won't be constant.
+
+** TODO More constant-folding of the macro operations
+** TODO More operations, like reflect, repeat, etc.
+** TODO Find better names for the inline functions of cesogen/fields
+Like pinvorient-identity-p...
+** TODO Check-type in the inline functions of cesogen/fields?
+
+* SDF resources
+https://in4k.github.io/html_articles/hg_sdf.html
+https://computergraphics.stackexchange.com/questions/14220/approximating-surface-normals-from-signed-distance-bounds
+https://graphics.stanford.edu/courses/cs348b-20-spring-content/uploads/hart.pdf
+
+This paper particularly is very interesting:
+https://cad-journal.net/files/vol_20/CAD_20(6)_2023_1154-1174.pdf
+
+It provides some proofs for how sphere tracing can be guaranteed to work
+on some signed distance function estimates (SDFEs) which are something
+like signed distance bounds (SDB).
+
+Fast contouring algorithm for SDBs:
+https://nenadmarkus.com/p/fast-algo-sdb-to-mesh/
 
 * Global error norm for mesh
 Of course, the SDF is really only accurate near the surface, but that's

@@ -104,7 +104,7 @@ with otherwise default parameters.")
                          (f:make-sdf (f:offset (f:complement (f:scale #',function scale))
                                                (- isovalue))))
                         (:shell
-                         (f:make-sdf (f:shell (f:dilate (f:scale #',function scale)
+                         (f:make-sdf (f:shell (f:offset (f:scale #',function scale)
                                                         eccentricity)
                                               (* 2 isovalue)))))))
 
