@@ -674,12 +674,12 @@ If they're missing or NIL, the operations are skipped."
 (defmacro offset (p f d)        ; morphological dilation
   (case p
     (:mutating-p nil)
-    (t `(- ,f ,(the real d)))))
+    (t `(- ,f (the real ,d)))))
 
 (defmacro shell (p f d)
   (case p
     (:mutating-p nil)
-    (t `(- (abs ,f) (/ ,(the real d) 2)))))
+    (t `(- (abs ,f) (/ (the real ,d) 2)))))
 
 (defmacro move (p f d)
   (when (and (constantp d) (consp f) (eq 'move (first f)))
@@ -1270,30 +1270,32 @@ The unit cell is of size 1×1×1."
                (not (special-operator-p head))))))
 
   (defun collect-free-variables (form)
-    (labels ((recur (form)
-               (unless (function-call-form-p form)
-                 (error "Cannot detect free variables in ~S." form))
-               (destructuring-bind (head . rest) form
-                 (declare (ignore head))
-                 (loop for form in rest
-                       nconc (cond ((consp form) (recur form))
-                                   ((and (symbolp form) (not (constantp form))) `(,form))
-                                   (t nil))))))
+    (labels ((variable-p (form)
+               (and (symbolp form) (not (constantp form))))
+             (recur (form)
+               (cond ((atom form)
+                      (if (variable-p form) `(,form) nil))
+                     ((function-call-form-p form)
+                      (destructuring-bind (head . rest) form
+                        (declare (ignore head))
+                        (loop for form in rest
+                              nconc (recur form))))
+                     (t (error "Cannot detect free variables in ~S." form)))))
       (remove-duplicates (recur form))))
 
   (defun unquote-free-variables (form keep-quoted)
     (labels ((recur (form)
-               (unless (function-call-form-p form)
-                 (error "Escaped form ~S is not a function call." form))
-               (destructuring-bind (head . rest) form
-                 ``(,',head
-                    ,,@(loop for form in rest
-                             collect (cond ((consp form) (recur form))
-                                           ((find form keep-quoted) `',form)
-                                           (t form)))))))
+               (cond ((atom form)
+                      (if (find form keep-quoted) `',form form))
+                     ((function-call-form-p form)
+                      (destructuring-bind (head . rest) form
+                        ``(,',head ,,@(loop for form in rest
+                                            collect (recur form)))))
+                     (t (error "Escaped cons form ~S is not a function call." form)))))
       (recur form))))
 
 #+(or) (unquote-free-variables '(* x y) '(x))
+#+(or) (unquote-free-variables 'x '(x))
 
 ;;; TODO Describe the grammar of OPERATION.
 ;;;
@@ -1430,39 +1432,48 @@ The unit cell is of size 1×1×1."
     (destructuring-bind (point . lambda-list-rest) lambda-list
       (declare (ignore lambda-list-rest))
       (labels ((operation-form-p (form) ; not a standard Lisp form, but a special, operation form
-                 (and (consp form)
-                      (not (consp (first form)))))
+                 (and (consp form) (not (null (first form)))))
                (escaped-form-p (form)
-                 (cond ((and (consp form) (consp (first form)))
-                        (cond ((endp (rest form)))
-                              (t (error "Trailing material in escaped ~S." form))))
-                       (t nil)))
-               ;; A higher-order operation is an operation that is not a function operation form.
-               ;; TODO: Maybe call this hop-form-p and inverse all the code below.
+                 (and (consp form) (null (first form))
+                      (cond ((endp (cddr form)) t)
+                            (t (error "Trailing material in escaped ~S." form)))))
+               (hoo-form-p (form)       ; higher-order operation
+                 (and (operation-form-p form)
+                      (some #'operation-form-p (rest form))
+                      (cond ((atom (first form)) t)
+                            (t (error "Escaped name in higher-order operation ~S." form)))))
+               ;; TODO: Maybe inverse the hoo-form-p and function-form-p usage.
+               ;; TODO: Better names for vars here, and maybe restructure.
                (function-form-p (form)
                  (and (operation-form-p form)
-                      (destructuring-bind (name . args) form
-                        (case name
-                          ;; Check FUNCTION explicitly lest (FUNCTION (SETF FOO)) be treated
-                          ;; as a non-function operation.
-                          ((function quote)
-                           (cond ((endp args) (error "Missing argument in ~S." form))
-                                 ((endp (rest args)) t)
-                                 (t (error "Too many arguments in ~S." form))))
-                          (t
-                           (notany #'operation-form-p (rest form)))))))
+                      (notany #'operation-form-p (rest form))
+                      (cond ((atom (first form)) t) ; (name [args*])
+                            (t (destructuring-bind (name . args) (first form)
+                                 (unless (endp args)
+                                   (error "Trailing material in escaped function name ~S." (first form)))
+                                 (if (atom name) t ; ((name) [args*]); could forbid NIL for better errors
+                                     (destructuring-bind (name* . args) name
+                                       ;; (('name) [args*]) and ((#'name) [args*])
+                                       ;;
+                                       ;; We have to check these specifically because we cannot
+                                       ;; (yet?) evaluate the function name form.
+                                       (case name*
+                                         ((function quote)
+                                          (cond ((endp args) (error "Missing argument in ~S." name))
+                                                ((endp (rest args)) t)
+                                                (t (error "Too many arguments in ~S." name))))
+                                         (t (error "Ill-formed escaped function name ~S." (first form)))))))))))
                (lambda-arg-p (arg)
                  (and (symbolp arg) (find arg lambda-list)))
                ;; Maybe better name for 'operation arg'?
                ;; It's basically a non-operation form.
                (unquote-operation-arg (arg)
-                 (cond ((escaped-form-p arg)
-                        (unquote-free-variables (first arg) lambda-list))
-                       ((lambda-arg-p arg) `',arg)
-                       (t arg)))
+                 (unquote-free-variables
+                  (if (escaped-form-p arg) (second arg) arg)
+                  lambda-list))
                (unevaluatable-operation-arg-p (arg)
                  (if (escaped-form-p arg)
-                     (some #'lambda-arg-p (collect-free-variables (first arg)))
+                     (some #'lambda-arg-p (collect-free-variables (second arg)))
                      (lambda-arg-p arg)))
                (expand-local-operation (form local-operations)
                  (destructuring-bind (name . args) form
@@ -1555,11 +1566,18 @@ The unit cell is of size 1×1×1."
                (expand-operation (form &optional produce-mutation-tree-p)
                  (destructuring-bind (name . args) form
                    (if (function-form-p form)
-                       (case name
-                         (function ``(,',(first args) ,',point))
-                         (quote ``(funcall ',',(first args) ,',point))
-                         (t ``(,',name ,',point ,,@(loop for arg in args
-                                                         collect (unquote-operation-arg arg)))))
+                       (let ((unquoted-args (loop for arg in args
+                                                  collect (unquote-operation-arg arg))))
+                         (if (atom name) ``(,',name ,',point ,,@unquoted-args)
+                             (destructuring-bind (name . args*) name
+                               (declare (ignore args*))
+                               (cond ((atom name)
+                                      (let ((name (unquote-free-variables name lambda-list)))
+                                        ``(funcall ,,name ,',point ,,@unquoted-args)))
+                                     ((eq 'function (first name))
+                                      ``(,',(second name) ,',point ,,@unquoted-args))
+                                     (t ; quoted
+                                      ``(funcall ',',(second name) ,',point ,,@unquoted-args))))))
                        ;; Insert :MUTATING-P only in higher-order operations, because after expanding
                        ;; the escape forms, higher-order operations can be detected only by the presence
                        ;; of :MUTATING-P.
