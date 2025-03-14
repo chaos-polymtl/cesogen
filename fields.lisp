@@ -621,6 +621,11 @@ If they're missing or NIL, the operations are skipped."
 (defun pinvscale-identity-p-into (k)
   (if (vectorp k) (pinvscale3-identity-p-into k) (pinvscale1-identity-p-into k)))
 
+(defmacro with-local-sequence ((sequence) &body body)
+  `(let ((,sequence (copy-seq ,sequence)))
+     (declare (dynamic-extent ,sequence))
+     ,@body))
+
 ;;; The SDF operation macros are a bit complicated for three reasons:
 ;;;
 ;;; - The DSL parser is extensible and for that reason simpler.
@@ -645,96 +650,160 @@ If they're missing or NIL, the operations are skipped."
 ;;; functions are implemented, SBCL should optimize them out.
 ;;; What SBCL cannot do is combine non-identity operations together.
 
+;;; One issue with the :CHECK-ARGUMENTS protocol is that the operation
+;;; has no way to report the actual offending forms.
+;;; Perhaps the arguments should be provided as (:OPERATION ...) and
+;;; (:VALUE ...) and the operations need to destructure them before
+;;; proceeding.
+;;; WITH-OPERATION-ARGUMENTS could transparently do the destructuring.
+;;;
+;;; Unfortunately, the stacktrace does not clearly reveal the location
+;;; of the error because SDF-LAMBDA compiles the function.
+;;;
+;;; We could extend this macro to accept the whole form, for use in
+;;; merging operations such as in MOVE and SCALE, so they don't have
+;;; to explicitly evaluate constant arguments.
+(defmacro with-operation-arguments (point args &body body)
+  (check-type point symbol)
+  `(cond ((eq ,point :check-arguments)
+          ,@(loop for (arg kind) in args
+                  do (check-type arg (or symbol cons))
+                     (check-type kind (member :operation :value))
+                  if (symbolp arg)
+                    collect `(unless (eq ,arg ,kind)
+                               (error "~:[Value~;Operation~] provided for ~
+                                       ~:[operation~;value~] ~S."
+                                      (eq ,arg :operation)
+                                      (eq ,kind :value)
+                                      ',arg))
+                  else
+                    collect (destructuring-bind (rest-keyword rest-arg) arg
+                              (assert (eq '&rest rest-keyword))
+                              (let ((arg-var (gensym (string rest-arg))))
+                                `(loop for ,arg-var in ,rest-arg
+                                       do (unless (eq ,arg-var ,kind)
+                                            (error "~:[Value~;Operation~] found among ~
+                                                    ~:[operations~;values~] ~S."
+                                                   (eq ,arg-var :operation)
+                                                   (eq ,kind :value)
+                                                   ',rest-arg)))))))
+         (t
+          (let (,@(loop for (arg kind) in args
+                        do (check-type arg (or symbol cons))
+                           (check-type kind (member :operation :value))
+                        when (and (symbolp arg) (eq kind :value))
+                          ;; Evaluating constant &rest argument is currently unsupported,
+                          ;; if even possible.
+                          collect `(,arg (if (constantp ,arg) (eval ,arg) ,arg))))
+            ,@body))))
+
 (defun eval/mutating-p (operation)
   (destructuring-bind (name point . args) operation
     (declare (ignore name args))
-    (and (eq point :mutating-p) (eval operation))))
+    (and (eq point :copy-point-p) (eval operation))))
 
 (defmacro complement (p f)
-  (case p
-    (:mutating-p nil)
-    (t `(- ,f))))
+  (with-operation-arguments p ((f :operation))
+    (case p
+      (:copy-point-p nil)
+      (t `(- ,f)))))
 
 (defmacro union (p f1 &rest fs)
-  (case p
-    (:mutating-p nil)
-    (t `(min ,f1 ,@fs))))
+  (with-operation-arguments p ((f1 :operation)
+                               ((&rest fs) :operation))
+    (case p
+      (:copy-point-p nil)
+      (t `(min ,f1 ,@fs)))))
 
 (defmacro intersection (p f1 &rest fs)
-  (case p
-    (:mutating-p nil)
-    (t `(max ,f1 ,@fs))))
+  (with-operation-arguments p ((f1 :operation)
+                               ((&rest fs) :operation))
+    (case p
+      (:copy-point-p nil)
+      (t `(max ,f1 ,@fs)))))
 
 (defmacro difference (p f1 &rest fs)
-  (case p
-    ;; might be better to call intersection and complement with :mutating-p
-    (:mutating-p nil)
-    (t `(intersection ,p ,f1 ,@(loop for f in fs collect `(complement ,p ,f))))))
+  (with-operation-arguments p ((f1 :operation)
+                               ((&rest fs) :operation))
+    (case p
+      ;; might be better to call intersection and complement with :copy-point-p
+      (:copy-point-p nil)
+      (t `(intersection ,p ,f1 ,@(loop for f in fs collect `(complement ,p ,f)))))))
 
 (defmacro offset (p f d)        ; morphological dilation
-  (case p
-    (:mutating-p nil)
-    (t `(- ,f (the real ,d)))))
+  (with-operation-arguments p ((f :operation)
+                               (d :value))
+    (case p
+      (:copy-point-p nil)
+      (t `(- ,f (the real ,d))))))
 
 (defmacro shell (p f d)
-  (case p
-    (:mutating-p nil)
-    (t `(- (abs ,f) (/ (the real ,d) 2)))))
+  (with-operation-arguments p ((f :operation)
+                               (d :value))
+    (case p
+      (:copy-point-p nil)
+      (t `(- (abs ,f) (/ (the real ,d) 2))))))
 
 (defmacro move (p f d)
-  (when (and (constantp d) (consp f) (eq 'move (first f)))
-    (destructuring-bind (op p f d2) f
-      (declare (ignore op))
-      (when (constantp d2)
-        (let ((d (map 'vector #'+ (eval d) (eval d2))))
-          (return-from move `(move ,p ,f ,d))))))
-  (case p
-    (:mutating-p
-     (or (not (and (constantp d) (pmove-identity-p-into (eval d))))
-         (eval/mutating-p f)))
-    (t `(progn (pinvmove-into ,p ,d) ,f))))
+  (with-operation-arguments p ((f :operation)
+                               (d :value))
+    (when (and (constantp d) (eq 'move (first f)))
+      (destructuring-bind (op p f d2) f
+        (declare (ignore op))
+        (when (constantp d2)
+          (let ((d (map 'vector #'+ d (eval d2))))
+            (return-from move `(move ,p ,f ,d))))))
+    (case p
+      (:copy-point-p
+       (or (not (and (constantp d) (pmove-identity-p-into d)))
+           (eval/mutating-p f)))
+      (t `(progn (pinvmove-into ,p ,d) ,f)))))
 
 (defmacro scale (p f k)
-  (when (and (constantp k) (consp f) (eq 'scale (first f)))
-    (destructuring-bind (op p f k2) f
-      (declare (ignore op))
-      (when (constantp k2)
-        (let ((k (map 'vector #'*
-                      (let ((k (eval k)))
-                        (if (vectorp k) k (make-array 3 :initial-element k)))
-                      (let ((k2 (eval k2)))
-                        (if (vectorp k2) k2 (make-array 3 :initial-element k2))))))
-          `(return-from scale (scale ,p ,f ,k))))))
-  (case p
-    (:mutating-p
-     (or (not (and (constantp k) (pscale-identity-p-into (eval k))))
-         (eval/mutating-p f)))
-    (t
-     `(* (progn (pinvscale-into ,p ,k) ,f)
+  (with-operation-arguments p ((f :operation)
+                               (k :value))
+    (when (and (constantp k) (eq 'scale (first f)))
+      (destructuring-bind (op p f k2) f
+        (declare (ignore op))
+        (when (constantp k2)
+          (let ((k (map 'vector #'*
+                        (if (vectorp k) k (make-array 3 :initial-element k))
+                        (let ((k2 (eval k2)))
+                          (if (vectorp k2) k2 (make-array 3 :initial-element k2))))))
+            `(return-from scale (scale ,p ,f ,k))))))
+    (case p
+      (:copy-point-p
+       (or (not (and (constantp k) (pscale-identity-p-into k)))
+           (eval/mutating-p f)))
+      (t
+       `(* (progn (pinvscale-into ,p ,k) ,f)
          (if (vectorp ,k)
              (min (aref ,k 0) (aref ,k 1) (aref ,k 2))
-             ,k)))))
+             ,k))))))
 
 ;;; Could chain rotations by computing the final rotation matrix.
 (defmacro rotate (p f v angle)  ; angle in radians
-  (case p
-    (:mutating-p
-     ;; If V is not constant, we can still assert that the operation is
-     ;; identity.
-     ;; PINVROTATE-INTO calls PINVROTATE-IDENTITY-P-INTO again anyway,
-     ;; which will catch the situation where the axis is the zero
-     ;; vector.
-     (or (not (and (constantp angle) (pinvrotate-identity-p-into
-                                      (if (constantp v) (eval v) #(0 0 1))
-                                      (eval angle))))
-         (eval/mutating-p f)))
-    (t
-     ;; SBCL seems to detect the proper type for the angle to ensure the
-     ;; the transcendental functions return the proper types (and not
-     ;; just single-float) when the angle is constant.
-     ;; Otherwise, to coerce the angle, would require Trucler to query
-     ;; the element type of P.
-     `(progn (pinvrotate-into ,p ,v ,angle) ,f))))
+  (with-operation-arguments p ((f :operation)
+                               (v :value)
+                               (angle :value))
+    (case p
+      (:copy-point-p
+       ;; If V is not constant, we can still assert that the operation is
+       ;; identity.
+       ;; PINVROTATE-INTO calls PINVROTATE-IDENTITY-P-INTO again anyway,
+       ;; which will catch the situation where the axis is the zero
+       ;; vector.
+       (or (not (and (constantp angle) (pinvrotate-identity-p-into
+                                        (if (constantp v) v #(0 0 1))
+                                        angle)))
+           (eval/mutating-p f)))
+      (t
+       ;; SBCL seems to detect the proper type for the angle to ensure the
+       ;; the transcendental functions return the proper types (and not
+       ;; just single-float) when the angle is constant.
+       ;; Otherwise, to coerce the angle, would require Trucler to query
+       ;; the element type of P.
+       `(progn (pinvrotate-into ,p ,v ,angle) ,f)))))
 
 ;;; Multiple orients would have to be converted into rotations.
 ;;; Though multiple orients along certain axes could be combined.
@@ -743,11 +812,13 @@ If they're missing or NIL, the operations are skipped."
 ;;; types, we could check the types at compiletime with Trucler instead
 ;;; of with LOCALLY.
 (defmacro orient (p f v)
-  (case p
-    (:mutating-p
-     (or (not (and (constantp v) (pinvorient-identity-p-into (eval v))))
-         (eval/mutating-p f)))
-    (t `(progn (pinvorient-into ,p ,v) ,f))))
+  (with-operation-arguments p ((f :operation)
+                               (v :value))
+    (case p
+      (:copy-point-p
+       (or (not (and (constantp v) (pinvorient-identity-p-into v)))
+           (eval/mutating-p f)))
+      (t `(progn (pinvorient-into ,p ,v) ,f)))))
 
 ;;;** Primitive shapes
 
@@ -1400,6 +1471,10 @@ The unit cell is of size 1×1×1."
 ;;; They are optional, but this means that they cannot be automatically
 ;;; indented further than the operation itself.
 ;;; Oh well.
+;;;
+;;; BUG Value evaluation order:
+;;;
+;;; Values are evaluated outer to inner rather than inner to outer.
 (defmacro expand-sdf-lambda (lambda-list &body body)
   "Return the SDF corresponding to OPERATION.
 
@@ -1427,42 +1502,92 @@ The unit cell is of size 1×1×1."
     (error "Full lambda list syntax is currently unsupported."))
   ;; TODO: syntax check local-operations here
   (let ((local-operations (if (listp (caar body)) (reverse (pop body)) nil)) ; reverse so that later take precedence
-        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil))
-        (with-point (gensym (string 'with-point))))
+        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil)))
     (destructuring-bind (point . lambda-list-rest) lambda-list
       (declare (ignore lambda-list-rest))
       (labels ((operation-form-p (form) ; not a standard Lisp form, but a special, operation form
                  (and (consp form) (not (null (first form)))))
                (escaped-form-p (form)
+                 ;; Example: (expand-sdf-lambda (p) (offset (sphere) (() (*))))
                  (and (consp form) (null (first form))
                       (cond ((endp (cddr form)) t)
                             (t (error "Trailing material in escaped ~S." form)))))
-               (hoo-form-p (form)       ; higher-order operation
-                 (and (operation-form-p form)
-                      (some #'operation-form-p (rest form))
-                      (cond ((atom (first form)) t)
-                            (t (error "Escaped name in higher-order operation ~S." form)))))
-               ;; TODO: Maybe inverse the hoo-form-p and function-form-p usage.
-               ;; TODO: Better names for vars here, and maybe restructure.
-               (function-form-p (form)
+               ;; TODO: Better names for vars here, maybe better name for function-form-p, and maybe restructure.
+               (function-form-p (form)  ; as opposed to higher-order operation
                  (and (operation-form-p form)
                       (notany #'operation-form-p (rest form))
-                      (cond ((atom (first form)) t) ; (name [args*])
-                            (t (destructuring-bind (name . args) (first form)
-                                 (unless (endp args)
-                                   (error "Trailing material in escaped function name ~S." (first form)))
-                                 (if (atom name) t ; ((name) [args*]); could forbid NIL for better errors
-                                     (destructuring-bind (name* . args) name
-                                       ;; (('name) [args*]) and ((#'name) [args*])
+                      (cond
+                        ;; Case: (expand-sdf-lambda (p) (sphere))
+                        ((atom (first form)) t)
+                        ;; Cases:
+                        ;;
+                        ;;   (let ((f #'sphere)) (expand-sdf-lambda (p) () ((f))))
+                        ;;   (expand-sdf-lambda (p) () (('sphere)))
+                        ;;   (expand-sdf-lambda (p) () ((#'sphere)))
+                        (t (destructuring-bind (name . args) (first form)
+                             (unless (endp args)
+                               (error "Trailing material in escaped function name ~S." (first form)))
+                             (if (atom name) t
+                                 (destructuring-bind (name* . args) name
+                                   ;; We have to check these specifically because we cannot
+                                   ;; (yet?) evaluate the function name form.
+                                   (case name*
+                                     ((function quote)
+                                      (cond ((endp args) (error "Missing argument in ~S." name))
+                                            ((endp (rest args)) t)
+                                            (t (error "Too many arguments in ~S." name))))
+                                     (t (error "Ill-formed escaped function name ~S." (first form)))))))))))
+               (check-higher-order-operation (form)
+                 (destructuring-bind (name . args) form
+                   (declare (ignore args))
+                   ;; Case: (expand-sdf-lambda (p) (sphere (move)))
+                   (cond ((not (symbolp name))
+                          (error "~S detected as higher-order operation but ~S is not a macro name." form name))
+                         ((not (fboundp name))
+                          (error "~S detected as higher-order operation but ~S is unbound." form name))
+                         ((null (macro-function name))
+                          (error "~S detected as higher-order operation but ~S is not a macro." form name))
+                         ((special-operator-p name)
+                          (error "~S detected as higher-order operation but ~S is a special operator." form name)))))
+               (check-function-operation (form)
+                 (labels ((check-function-name (name)
+                            (cond
+                              ((not (symbolp name))
+                               (error "~S detected as plain function operation ~
+                                       but ~S is not a permissible function name." form name))
+                              ((not (fboundp name))
+                               (error "~S detected as plain function operation but ~S is unbound." form name))
+                              ((not (null (macro-function name)))
+                               (error "~S detected as plain function operation but ~S is a macro." form name))
+                              ((special-operator-p name)
+                               (error "~S detected as plain function operation but ~S is a special operator." form name)))))
+                   (destructuring-bind (name . args) form
+                     (declare (ignore args))
+                     (cond ((atom name)
+                            ;; Case: (expand-sdf-lambda (p) (move))
+                            (check-function-name name))
+                           (t (destructuring-bind (name . args*) name
+                                (declare (ignore args*))
+                                ;; We cannot check if the name provided to QUOTE is the name
+                                ;; of a function, because it may be rebound by the time
+                                ;; the SDF is called.
+                                (cond ((atom name)
+                                       ;; Cases:
                                        ;;
-                                       ;; We have to check these specifically because we cannot
-                                       ;; (yet?) evaluate the function name form.
-                                       (case name*
-                                         ((function quote)
-                                          (cond ((endp args) (error "Missing argument in ~S." name))
-                                                ((endp (rest args)) t)
-                                                (t (error "Too many arguments in ~S." name))))
-                                         (t (error "Ill-formed escaped function name ~S." (first form)))))))))))
+                                       ;;   (let ((f 'move)) (expand-sdf-lambda (p) () ((f)))) ; BUG move not quoted
+                                       ;;   (let ((f #'move)) (expand-sdf-lambda (p) () ((f))))
+                                       ;;
+                                       ;; The bug is analogous to that in EXPAND-OPERATION.
+                                       ;; Nothing needs to be done here because the QUOTE case should be
+                                       ;; allowed, and the FUNCTION case is already forbidden by the compiler,
+                                       ;; though handling it here would standardize the error messages.
+                                       nil)
+                                      ((eq 'function (first name))
+                                       ;; Case: (expand-sdf-lambda (p) () ((#'move)))
+                                       (check-function-name (second name)))
+                                      (t
+                                       ;; Case: (expand-sdf-lambda (p) () (('move)))
+                                       nil))))))))
                (lambda-arg-p (arg)
                  (and (symbolp arg) (find arg lambda-list)))
                ;; Maybe better name for 'operation arg'?
@@ -1473,10 +1598,24 @@ The unit cell is of size 1×1×1."
                   lambda-list))
                (unevaluatable-operation-arg-p (arg)
                  (if (escaped-form-p arg)
+                     ;; Evaluatable: (let ((d 1)) (expand-sdf-lambda (p) (offset (sphere) (() (+ d)))))
+                     ;; Unevaluatable: (expand-sdf-lambda (p d) (offset (sphere) (() (+ d))))
                      (some #'lambda-arg-p (collect-free-variables (second arg)))
+                     ;; Evaluatable: (let ((d 1)) (expand-sdf-lambda (p d) (offset (sphere) d)))
+                     ;; Unevaluatable: (expand-sdf-lambda (p d) (offset (sphere) d))
                      (lambda-arg-p arg)))
+               ;; Unfortunately, local operations cannot cache intermediate values
+               ;; because the point is modified in reverse order,
+               ;; so even if we have a common SDF, the point will be modified before
+               ;; calling the common SDF, so the SDF's value cannot be cached.
                (expand-local-operation (form local-operations)
                  (destructuring-bind (name . args) form
+                   ;; Cases:
+                   ;;
+                   ;;   (expand-sdf-lambda (p) ((a sphere) (b a) (a b)) (a)) ; => sphere
+                   ;;   (expand-sdf-lambda (p) ((b a) (a sphere)) (b)) ; => error
+                   ;;   (expand-sdf-lambda (p) ((sphere cylinder) (cylinder sphere)) (union (sphere) (cylinder)))
+                   ;;   ;; => (union cylinder cylinder)
                    (let ((entry (loop until (endp local-operations)
                                       do (let ((entry (pop local-operations)))
                                            (when (eq name (car entry))
@@ -1484,16 +1623,29 @@ The unit cell is of size 1×1×1."
                      (if (null entry) form
                          (destructuring-bind (name definition) entry
                            (cond ((atom definition)
+                                  ;; Case: (expand-sdf-lambda (p) ((.+ move)) (.+ (sphere) #(1 0 0)))
                                   (unless (and (symbolp definition) (not (constantp definition)))
+                                    ;; Case: (expand-sdf-lambda (p) ((.+ t)) (.+ (sphere) #(1 0 0)))
                                     (error "~S is not the name of an operation." definition))
                                   (expand-local-operation (cons definition args) local-operations))
                                  (t
+                                  ;; Case: (expand-sdf-lambda (p) ((s (sphere))) (s))
                                   (unless (null args)
+                                    ;; Case: (expand-sdf-lambda (p) ((.+ (move))) (.+ (sphere) #(1 0 0)))
+                                    ;;
                                     ;; TODO: Find better name than 'non-alias'.
                                     (error "Non-alias local operations, here ~S, cannot take arguments." name))
                                   definition)))))))
                (expand-local-operations-recursively (form)
+                 #+(or) (expand-sdf-lambda (p) ; example
+                          ((* intersection)
+                           (.+ move)
+                           (c cylinder)
+                           (c/x (orient (c) #(1 0 0))))
+                          (* (.+ (c/x) #(0 -1 0))
+                             (.+ (c/x) #(0 1 0))))
                  (let ((form (expand-local-operation form local-operations)))
+                   ;; Don't bother calling CHECK-FUNCTION-OPERATION; it gets called later.
                    (if (function-form-p form) form
                        (destructuring-bind (name . args) form
                          (cons name
@@ -1533,7 +1685,7 @@ The unit cell is of size 1×1×1."
                ;; assumed to not mutate it.
                ;;
                ;; TODO: So I think that if we have a branching op,
-               ;; we don't need to recursively call the :mutating-p form.
+               ;; we don't need to recursively call the :copy-point-p form.
                ;; In the macro impls themselves.
                ;; Which means when branching, we don't need to expand further,
                ;; because the function forms will not get called.
@@ -1551,7 +1703,8 @@ The unit cell is of size 1×1×1."
                ;; and then users will be able to call the operation just by that name directly.
                ;; It comes to the same I guess.
                ;;
-               ;; Ok, when :mutating-p, we say only whether the operation itself is mutating.
+               ;; Ok, when :copy-point-p, we say only whether the operation itself requires
+               ;; copying the point.
                ;; Doesn't say anything about its children.
                ;; The problem is when the macro folds itself, we don't get
                ;; access to that here.
@@ -1565,38 +1718,59 @@ The unit cell is of size 1×1×1."
                ;; So say that the current implementation of ops is internal, not to be touched.
                (expand-operation (form &optional produce-mutation-tree-p)
                  (destructuring-bind (name . args) form
-                   (if (function-form-p form)
-                       (let ((unquoted-args (loop for arg in args
-                                                  collect (unquote-operation-arg arg))))
-                         (if (atom name) ``(,',name ,',point ,,@unquoted-args)
-                             (destructuring-bind (name . args*) name
-                               (declare (ignore args*))
-                               (cond ((atom name)
-                                      (let ((name (unquote-free-variables name lambda-list)))
-                                        ``(funcall ,,name ,',point ,,@unquoted-args)))
-                                     ((eq 'function (first name))
-                                      ``(,',(second name) ,',point ,,@unquoted-args))
-                                     (t ; quoted
-                                      ``(funcall ',',(second name) ,',point ,,@unquoted-args))))))
-                       ;; Insert :MUTATING-P only in higher-order operations, because after expanding
-                       ;; the escape forms, higher-order operations can be detected only by the presence
-                       ;; of :MUTATING-P.
-                       ;;
-                       ;; Higher-order operation is one that can modify a function.
-                       ``(,',name
-                          ,',(if produce-mutation-tree-p :mutating-p point)
-                          ,,@(loop with branching-operation-p = (> (count-if #'operation-form-p args) 1)
-                                   for arg in args
-                                   collect (cond ((operation-form-p arg)
-                                                  (if branching-operation-p
-                                                      ;; No need for mutation tree because
-                                                      ;; if will be produced at each branch in
-                                                      ;; the /WITH-POINT version.
-                                                      ;; And branching operations don't call their child operations.
-                                                      (if produce-mutation-tree-p nil
-                                                          (expand-operation/with-point arg))
-                                                      (expand-operation arg produce-mutation-tree-p)))
-                                                 (t (unquote-operation-arg arg))))))))
+                   (cond ((function-form-p form)
+                          (check-function-operation form)
+                          (let ((unquoted-args (loop for arg in args
+                                                     collect (unquote-operation-arg arg))))
+                            (if (atom name)
+                                ;; Case: (expand-sdf-lambda (p) (sphere))
+                                ``(,',name ,',point ,,@unquoted-args)
+                                (destructuring-bind (name . args*) name
+                                  (declare (ignore args*))
+                                  (cond ((atom name)
+                                         ;; Cases:
+                                         ;;
+                                         ;;   (let ((f 'sphere)) (expand-sdf-lambda (p) () ((f)))) ; BUG sphere not quoted
+                                         ;;   (let ((f #'sphere)) (expand-sdf-lambda (p) () ((f))))
+                                         (let ((name (unquote-free-variables name lambda-list)))
+                                           ``(funcall ,,name ,',point ,,@unquoted-args)))
+                                        ((eq 'function (first name))
+                                         ;; Case: (expand-sdf-lambda (p) () ((#'sphere)))
+                                         ``(,',(second name) ,',point ,,@unquoted-args))
+                                        (t
+                                         ;; Case: (expand-sdf-lambda (p) () (('sphere)))
+                                         ``(funcall ',',(second name) ,',point ,,@unquoted-args)))))))
+                         ;; Insert :COPY-POINT-P only in higher-order operations, because after expanding
+                         ;; the escape forms, higher-order operations can be detected only by the presence
+                         ;; of :COPY-POINT-P.
+                         ;;
+                         ;; Higher-order operation is one that can modify a function.
+                         (t
+                          (check-higher-order-operation form)
+                          (eval `(,name
+                                  :check-arguments
+                                  ,@(loop for arg in args
+                                          collect (if (operation-form-p arg) :operation :value))))
+                          ;; One case of many: (expand-sdf-lambda (p) (complement (sphere)))
+                          ``(,',name
+                             ,',(if produce-mutation-tree-p :copy-point-p point)
+                             ;; Cases (no copy, single leading copy, child copies):
+                             ;;
+                             ;;   (expand-sdf-lambda (p) (intersection (sphere) (cylinder)))
+                             ;;   (expand-sdf-lambda (p) (move (scale (sphere) 2) #(1 0 0)))
+                             ;;   (expand-sdf-lambda (p) (intersection (move (sphere) #(-1 0 0)) (move (sphere) #(1 0 0))))
+                             ,,@(loop with branching-operation-p = (> (count-if #'operation-form-p args) 1)
+                                      for arg in args
+                                      collect (cond ((operation-form-p arg)
+                                                     (if branching-operation-p
+                                                         ;; No need for mutation tree because
+                                                         ;; if will be produced at each branch in
+                                                         ;; the /WITH-POINT version.
+                                                         ;; And branching operations don't call their child operations.
+                                                         (if produce-mutation-tree-p nil
+                                                             (expand-operation/with-point arg))
+                                                         (expand-operation arg produce-mutation-tree-p)))
+                                                    (t (unquote-operation-arg arg)))))))))
                (expand-operation/with-point (operation)
                  (if (function-form-p operation)
                      (expand-operation operation)
@@ -1607,12 +1781,15 @@ The unit cell is of size 1×1×1."
                      ;; This is useful in situations where the operation need not evaluate
                      ;; all its arguments to determine if it is an identity operation,
                      ;; like ROTATE.
+                     ;;
+                     ;; I don't think we need to call CHECK-HIGHER-ORDER-OPERATION before
+                     ;; evaluating EXPAND-OPERATION because the latter calls the former itself.
                      `(if (eval ,(expand-operation
                                   (cons (first operation)
                                         (substitute-if point #'unevaluatable-operation-arg-p
                                                        (rest operation)))
                                   t))
-                          `(,',with-point (,',point)
+                          `(with-local-sequence (,',point)
                              ,,(expand-operation operation))
                           ,(expand-operation operation)))))
         (destructuring-bind (operation) body
@@ -1622,16 +1799,46 @@ The unit cell is of size 1×1×1."
             ;; again in SDF-LAMBDA, which would defeat the purpose of producing the body.
             ``(lambda ,',lambda-list
                 ,@',(if (null declarations) '() `(,declarations))
-                (macrolet ((,',with-point ((point) &body body)
-                             `(let ((,point (copy-seq ,point)))
-                                (declare (dynamic-extent ,point))
-                                ,@body)))
-                  ,,(expand-operation/with-point operation)))))))))
+                ,,(expand-operation/with-point operation))))))))
+
+#+(or)
+(progn
+  ;; These should all give the same disassembly, because the two moves are
+  ;; converted into a nop, and so the point need not be copied.
+  (disassemble (sdf-lambda* (p) (sphere)))
+  (disassemble (sdf-lambda* (p) (move (move ((#'sphere)) #(0 -1 0)) #(0 1 0))))
+  (disassemble (let ((d1 #(0 -1 0)) (d2 #(0 1 0)))
+                 (sdf-lambda* (p) (move (move ((#'sphere)) d1) d2))))
+  ;; This one should not, because D1 is non-constant in the lambda.
+  (disassemble (let ((d2 #(0 1 0)))
+                 (sdf-lambda* (p d1)
+                   (declare ((simple-array double-float (3)) d1))
+                   (move (move ((#'sphere)) d1) d2))))
+
+  nil)
+
+;;; TODO: Fix value evaluation order; they need to be moved to an inner LET.
+;;; Should print inner, then outer.
+#+(or)
+(progn
+  (funcall (sdf-lambda (point)
+             (move (move (sphere) (() ((lambda () (format t "inner~%") #(0 -1 0)))))
+                   (() ((lambda () (format t "outer~%") #(0 1 0))))))
+           #(0 0 0))
+
+  (funcall (let ((sphere (lambda (p x) (declare (ignore x)) (sphere p))))
+             (sdf-lambda (point)
+               (move (move ((sphere) (() ((lambda () (format t "super inner~%")))))
+                           (() ((lambda () (format t "inner~%") #(0 -1 0)))))
+                     (() ((lambda () (format t "outer~%") #(0 1 0)))))))
+           #(0 0 0))
+
+  nil)
 
 ;;; Functions cannot be passed F arguments, i.e., they cannot depend on
 ;;; the evaluation of another piece of code that uses the point, because
 ;;; that F has to be passed unevaluated.
-;;; In other words, we know that we will never pass :mutating-p to a
+;;; In other words, we know that we will never pass :copy-point-p to a
 ;;; function because it will not have any cons arguments except those
 ;;; escaped.
 ;;;
@@ -1639,18 +1846,10 @@ The unit cell is of size 1×1×1."
 ;;; anyway).
 ;;; If they wish to, then they must be defined as macros.
 ;;;
-;;; The main advantage of the :mutating-p method is that we don't need
+;;; The main advantage of the :copy-point-p method is that we don't need
 ;;; to register any operations.
 ;;; All the behavior is handled by one macro per operation, so no need
 ;;; to export any additional stuff.
-;;;
-;;; TODO: Mutating-p good name?
-;;; Should it be identity-p?
-;;; Note that it's the point that will be mutated.
-
-;;; Uhh, if I always provide the args and the ops,
-;;; then maybe call it like sdf:lambda-sdf,
-;;; sdf:define-sdf.
 
 (defmacro sdf-lambda (lambda-list &body body)
   `(values (compile nil (expand-sdf-lambda ,lambda-list ,@body))))
@@ -1668,7 +1867,8 @@ The unit cell is of size 1×1×1."
 ;;; With this, I think the Lisp DSL can compete in verbosity with the
 ;;; others, especially if I give keyword args to the constructors.
 (defmacro expand-sdf-lambda* (lambda-list &body body)
-  (let ((local-operations (if (listp (caar body)) (pop body) nil)))
+  (let ((local-operations (if (listp (caar body)) (pop body) nil))
+        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil)))
     `(expand-sdf-lambda ,lambda-list
        ((f* intersection) ; netgen does *+- for intersection, union, difference
         (f+ union)
@@ -1679,11 +1879,13 @@ The unit cell is of size 1×1×1."
         (.* scale)
         ,@local-operations)
        (declare (optimize speed)
-                ((simple-array double-float (3)) ,(first lambda-list)))
+                ((simple-array double-float (3)) ,(first lambda-list))
+                ,@declarations)
        ,@body)))
 
 (defmacro sdf-lambda* (lambda-list &body body)
-  (let ((local-operations (if (listp (caar body)) (pop body) nil)))
+  (let ((local-operations (if (listp (caar body)) (pop body) nil))
+        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil)))
     `(sdf-lambda ,lambda-list
        ((f* intersection) ; netgen does *+- for intersection, union, difference
         (f+ union)
@@ -1694,11 +1896,13 @@ The unit cell is of size 1×1×1."
         (.* scale)
         ,@local-operations)
        (declare (optimize speed)
-                ((simple-array double-float (3)) ,(first lambda-list)))
+                ((simple-array double-float (3)) ,(first lambda-list))
+                ,@declarations)
        ,@body)))
 
 (defmacro define-sdf* (name lambda-list &body body)
-  (let ((local-operations (if (listp (caar body)) (pop body) nil)))
+  (let ((local-operations (if (listp (caar body)) (pop body) nil))
+        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil)))
     `(define-sdf ,name ,lambda-list
        ((f* intersection) ; netgen does *+- for intersection, union, difference
         (f+ union)
@@ -1709,7 +1913,8 @@ The unit cell is of size 1×1×1."
         (.* scale)
         ,@local-operations)
        (declare (optimize speed)
-                ((simple-array double-float (3)) ,(first lambda-list)))
+                ((simple-array double-float (3)) ,(first lambda-list))
+                ,@declarations)
        ,@body)))
 
 ;;;
