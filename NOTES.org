@@ -3,132 +3,224 @@
 
 #+title: Notes for Cesogen
 
-* TODO For SDF DSL
+* TODO For CESOGEN/FIELDS
 ** Next
-plan:
-- finish the expansion optimization of cesogen/fields. need to get cesogen to compile properly again.
-  (quickly inspect how I would do gyroid? just inline?).
-  then put git, readme, paper, etc.
-  !!!! Make plan of what i need tod o and make small progress on it.
-- todo: chcek the scratch pad for more tasks. and my loose leaf papers, and consolidate.
+*** Reminders: Use Git branches if necessary so I can keep code clean
+Commit often.
+*** NEXT Test compilation and run stuff in Cesogen
+*** NEXT Brief fixes of bugs
+**** NEXT AHHHHH offset was not changing the bounding box wtf?????? test
+On like sphere, box, etc., to see what it gives.
 
-- just did:
-  - clean up sdf-lambda
-- todo:
-  - make compile again: need to update generate-sdf with the new syntax (and also change the syntax everywhere else)
-  - the big comment in the function about "this is tricky"
+ Tested and it doesn't give a perfectly 90 degree sides.
 
-todo:
-- Fix the bugs (and while doing so, some of the below...)
-  - bounding box rotation: I think for x-axis-p with keyword,
-    I need to be careful with the rotation, it might have to change sign.
-  - rotation, etc., for point.
-  - rotation/orient copy-point-p detection being inverted, e.g., 0 0 -1 vs 0 0 1
-  - check the comment about caching intermediate values.
-    is it even correct for the point to be modified in reverse order??
-    I think it modifies from out to in, but is that even correct?
-    basically:
-    (scale (move f)) does move first or scale first??
-    and in the dsl that might be different.
-    WATCH OUT.
 
-- URGENT stuff after the bug fixing, need to do simulations, etc.
-- test side effects in macrops
-- Check phone notes for more comments.
+ cesogen --backtrace -o out.ply -b -2,-2,-2,2,2,2 -- box offset -0.03 && meshio c --output-format gmsh22 out.ply out.mesh && glvis -m out.mesh
+ good
 
-- clean up the main fun; uhh, the operation vs args naming is absolutely terrible lol (but this is probably doable on a relaxed day)
-  and the build-replaced-form is also terrible.
-  maybe order properly the collect cond in the two passes.
-  clean up the comments.
-  make sure compiles
 
+ cesogen --backtrace -o out.ply -- box offset -0.03 && meshio c --output-format gmsh22 out.ply out.mesh && glvis -m out.mesh
+ BAD
+
+ I think I need to put a minus sign for the offset.
+
+**** TODO Bounding box bugs?? in everything? test other shapes
+The code is fine, but glvis gives something wrong.
+;;;   (offset* (bounds -1 -1 -1 1 1 1) -0.03) ??? glvis seems to be wrong.
+
+So maybe it's marching cubes? But then maybe more stuff is bad.
+**** TODO Bugs
+;;; BUG stuff:
+#+(or)
+(progn
+  ;; XXX this should be the nop, no?? but since it's invorient, it gives mutating-p t.
+  (expand-sdf-lambda* (point) (orient #'cylinder #(0 0 1)))
+  nil)
+
+;;; AHHH FAILING FIXME (while debugging rotation/orient correctness):
+;;; cesogen --backtrace -v -o out.ply cylinder move 1,1,1 box scale 2 intersection orient 0,0,1
+;;; cesogen --backtrace -v -o out.ply sphere scale 1,3,6 orient 1,0,0 (bbox truncated a bit) FIXME bug evaluate-bounding-box still the same...
+;;; specifying -s explicitly, and -b explicitly, fixes it. but something weird is going on....
+;;;
+;;; more weirdness, this gives nothing as result. maybe incorrect bbox computation?
+;;; cesogen --backtrace -v -o out.ply file ~/.cache/cesogen/bunny.off orient 0,1,0
+
+(defun f64 (&rest args)
+  (map '(vector double-float) (lambda (x) (coerce x 'double-float)) args))
+
+;;; BUG stuff below
+#+(or) (defvar *bunny* (cesogen/examples:bunny-function))
+#+(or) (calling ((f64 0 0 0) :scalar-type 'double-float) (identity *bunny*))
+#+(or) (calling ((f64 0 0 0) :scalar-type 'double-float) (orient *bunny* #(0 0 1)))
+#+(or) (calling ((f64 0 0 0) :scalar-type 'double-float) (orient *bunny* #(0 0 -1)))
+#+(or) (calling ((f64 0 0 0) :scalar-type 'double-float) (orient *bunny* #(1 0 0)))
+#+(or) (calling ((f64 0 0 0) :scalar-type 'double-float) (orient *bunny* #(-1 0 0)))
+#+(or) (calling (#(0 0 0)) (orient #'cylinder #(0 0 1)))
+#+(or) (calling (#(0 0 0)) (orient #'cylinder #(0 0 -1)))
+
+**** TODO the bug stuff that is unstaged
+**** TODO orient* on 0,0,-1 fails
+**** TODO is orient* on 1,0,0 correct?
+**** TODO Better name for generate-sdf? maybe just parse-sdf so that can compile it outside
+**** TODO Try offset -1 to make box perfectly done
+**** TODO BUG bounding box rotation: I think for x-axis-p with keyword,
+I need to be careful with the rotation, it might have to change sign.
+**** TODO BUG rotation, etc., for point.
+**** TODO BUG rotation/orient copy-point-p detection being inverted, e.g., 0 0 -1 vs 0 0 1
+**** TODO clean up
 - Clean up the random code below everywhere (and the bugs)
-  And take snippets from there and add to the code supports to be able to debug and test more easily.
-  Take from the random ones I have left, and try to annotate the macro everywhere.
-  Yeah, just move the correct cases to the various locations so I know what the code is meant for everywhere
-  and I can evaluate it to test.
-  (normally these would go in tests, but I think it's nice to have right beside the code.
-  tests could be more exhaustive, but here we can see what it's meant to be and also test immediately.)
- 
-- Fixup the comments.
- 
-- Check local-operations syntax?
-  Just have sphere which takes args, possibly.
-- Doc that bindings are currently wrong order.
-- Document the DSL grammar (before I forget it...).
-- doc :check-arguments protocol somewhere?
+- Fixup the comments in bbox/bounds stuff and SDF-LAMBDA.
+*** TODO Drop debug sdf. just print the form for now, or drop.
+Right now it just prints whatever was left before.
+*** TODO Brief review of comments in bound section and parse-sdf, etc.
+To see if I need to test anything more before paper submission.
+*** TODO Update code using Cesogen
+Need to update rest of code too, like porifera, etc.
+Note: made generate-sdf into parse-sdf without evaling the form.
+**** TODO PARSE-SDF returns bounds directly, not the bbox with :+infinity
+**** TODO Drop word parsing from porifera, PARSE-SDF does it now
+**** TODO major changes: make-sdf -> sdf-lambda, generate-sdf -> ?, operation names changed, etc.
+(check what else has changed via the commit log)
+*** TODO Review my phone and loose leaf notes, clean them up, to see if anything other left for the below
+And my scratch pad.
+Consolidate all.
 
-Future:
+**** TODO Maybe start using an INBOX.org file for this kind of stuff
+Clearly 2024.org is not working well.
+*** TODO Debug bbo simulations
+*** TODO Git stuff
+**** TODO Ask Bruno for git access if necessary for chaos-polymtl
+**** TODO Make new repo and drop the current history (keep backup, I guess just name -old)
+**** TODO Add the relevant readme message
+**** TODO Make simple readme with basic examples, similar to those in the paper
+**** TODO At least list all the operations and TPMSs? These can change, because not in paper
+And update the man page at the same time.
+**** TODO Test building with docker, and without, on Windows and Linux
+**** TODO Send to Bruno and some other group member to test
+**** TODO Send to melisgl
+**** TODO (After submit paper, split into different libraries)
+*** TODO Paper update
+**** TODO Rerun all simulations and experiments, including bbo simulations
+**** TODO More api thoughts like default to -1 if -inf?? etc., in the bbox
+All in the papers I had written down.
+*** TODO Fix remaining bugs after submission (this is actually not urgent, because can fix after submission)
+Just need the simulations to be correct.
+*** TODO API revisions after submission, but before publishing IMPORTANT
+**** TODO set-bbox or -b option
+**** TODO -s for spacing or algorithm-specific options?
+**** TODO print-bbox, print-tree instead of -v to do those things
+**** TODO Keep BOUNDS type from CESOGEN/FIELDS?
+It's required only for PARSE-SDF for now, so library users don't
+necessarily need it, but it might be good to have.
 
-- tests: the forms are now quite standard, without with-point and
-  point gensyms, so could literally EQUALP on them.
+Could add BOUNDS-VECTOR to extract the finite bounds and error if
+infinity if users don't want to have to use it.
+**** TODO Parse-native-namestring in PARSE-SDF is probably a bad idea for general text DSL
+Probably better to have unix-namestring.
+** Easy, short, relaxed tasks (try to tackle one per day or something, then I can advance better)
+*** TODO Review SDF-LAMBDA
+The variable names like op vs args is terrible.
 
-- future: &aux (but need parsing lambda list...).
-  this is reasonably important, to be able to escape ops based on lambda
-  args.
-  but I don't use them yet, so it's not that urgent.
- 
-- much more future: macro replacement define-op and also local forms.
-  this is much less critical than &aux, because new operations can always be defined via defmacro.
- 
-- Make one massive form which tests all the parts of the macro.
- 
-- Drop sphere*, no?
+Still some messy comments and stuff.
 
-- (value evaluation order)
-  Actually need to move the bindings of escaped forms to inner bindings,
-  because otherwise they evaluate in the wrong order.
-  (Not really urgent lol.)
-  This is required only for escaped forms, because other forms are vars and thus constant.
-  But OH NO what does that mean for the compiler optimizations?
-  I'd need to ensure they are side-effect free, otherwise we cannot do ((- bla)).
+the big comment in the function about "this is tricky"
 
-  Can we check somehow in the body of SDF-LAMBDA whether the unescaped
-  escape form is constant and then don't bother binding it separately?
-  Because if it is not constant, then anyway it needs to be moved to the
-  inner bindings, the issue is that if it is constant and moved to the
-  inner bindings, I think it cannot optimize (test that!).
+check the comment about caching intermediate values.
+is it even correct for the point to be modified in reverse order??
+I think it modifies from out to in, but is that even correct?
+basically: (scale (move f)) does move first or scale first??
+and in the dsl that might be different.
+WATCH OUT.
 
-  This means a code walker is truly useless.
- 
-- extend with-operation-args for arbitrary forms for move and scale, so the
-  optimizing operations don't need to manually constantp/eval.
- 
-- Bug with:
-  #+begin_src lisp
-  (let ((f 'sphere)) (sdf-lambda (p) (complement ((f)))))
-  #+end_src
-  Need to properly escape the f.
+use box instead of sphere to make shorter in the sdf-lambda examples.
+*** TODO Review bbox/bounds stuff in
+Still some messy comments and stuff.
+*** TODO Review CESOGEN/FIELDS globally
+E.g., review function definitions, don't need
+define-function-and-compiler-macro, or sphere*, etc.
 
-** TODO Type-check operation forms in macro implementation by calling :check-arguments
-Right now, passing like (move f #(0 0 0)) should signal an error, but it
-doesn't.
-And checking for cons doesn't work, because (move (() (+ 1)) #(0 0 0))
-will be a cons, but still invalid.
-It isn't possible to unquote the arguments directly in the macros
-because they would need access to the lambda-list, etc., and I
-specifically wanted few parameters.
-Perhaps this could be revisited when I have DEFINE-OP.
+Review the comments too.
+*** TODO Implement hidden operations PRINT-TREE and PRINT-BBOX/PRINT-BOUNDS
+Maybe call them _print-tree and _print-bounds, since I haven't decided
+whether I will keep them or not.
+*** TODO Document the SDF-LAMBDA grammar
+*** TODO Briefly document the PARSE-SDF grammar
+Doesn't need to be detailed, because the code is right there,
+but at least for the reader to be able to quickly understand.
+*** TODO Document how to define new operations for SDF-LAMBDA
+E.g., :CHECK-ARGUMENTS, :COPY-POINT-P protocols, how to update the
+bounding box computations in PARSE-SDF.
+*** TODO Check syntax of local operations form in EXPAND-SDF-LAMBDA
+*** TODO Add test suite
+For bound operations, and SDF-LAMBDA.
 
-For now, I could do something like (move :check-arguments :operation
-:argument), at expansion time.
+For SDF-LAMBDA I could make one massive form which tests all the parts
+of the macro.
+But it would be easier to have separate small forms.
 
-Maybe instead of :CHECK-ARGUMENTS, the operations should receive
-arguments like (:OPERATION ...) and (:VALUE ...) so that the macro
-can do all the checking.
+Now that forms generated by EXPAND-SDF-LAMBDA are simpler, and without
+gensyms, I could just EQUALP them.
 
-Wait, none of this works, because if a HOO form has no operations when
-it should, it's detected as a function, but we cannot query the function
-with :CHECK-ARGUMENTS.
+*** TODO More test cases for rotate and orient bound operations
+*** TODO print bounds in logical block for indenting
+** Near future
+*** TODO Fix wrong evaluation order in non-constant SDF-LAMBDA escaped forms
+(value evaluation order)
+Actually need to move the bindings of escaped forms to inner bindings,
+because otherwise they evaluate in the wrong order.
+(Not really urgent lol.)
+This is required only for escaped forms, because other forms are vars and thus constant.
+But OH NO what does that mean for the compiler optimizations?
+I'd need to ensure they are side-effect free, otherwise we cannot do ((- bla)).
 
-Can assert consp in the macro, but then the errors get called only
-from calling the produced lambda.
+Can we check somehow in the body of SDF-LAMBDA whether the unescaped
+escape form is constant and then don't bother binding it separately?
+Because if it is not constant, then anyway it needs to be moved to the
+inner bindings, the issue is that if it is constant and moved to the
+inner bindings, I think it cannot optimize (test that!).
 
-Keep cogitating, but debug the actual bugs first, now...
-** TODO Is :mutating-p the best I can come up with...?
-I guess it doesn't matter if the DSL macro implementation is weird, as
-long as the macro impls can be decent.
-** TODO &aux bindings
+This means a code walker is truly useless.
+*** TODO Fix quote bug in escaped function form in SDF-LAMBDA
+#+begin_src lisp
+(let ((f 'sphere)) (sdf-lambda (p) (complement ((f)))))
+#+end_src
+Need to properly escape the f.
+*** TODO Refactor equation parsing and fix bugs
+*** TODO extend with-operation-args for arbitrary forms for move and scale
+So the optimizing operations don't need to manually constantp/eval.
+** Distant future
+*** TODO Better error reporting in PARSE-SDF
+More error checking for arguments to operations, etc.
+So that error messages are clearer.
+
+For the debug string, there is not file command or equation command.
+How to display it nicely?
+*** TODO Extract bounding box logic from PARSE-SDF
+Right now it is computed directly in PARSE-SDF, but it would be useful
+to be able to compute it from an arbitrary SDF-LAMBDA.
+Like maybe SDF-LAMBDA could return it.
+Er..., but then I would need some way to specify the bounding boxes of
+the functions I pass.
+Maybe ((#'cylinder :bounding-box (bounds ...))).
+But that is starting to get unwieldy.
+
+Actually, the more logical thing would be for the functions to know
+their bounding boxes.
+But there would need to be a way to query a function's bounding box.
+With DEFINE-FUN we could register the information.
+
+We could add information to the function's properties.
+Then SDF-LAMBDA could provide the bounding box automatically, as a
+second argument.
+
+The macro operations could take :BOUNDING-BOX as first arg to compute
+the updated bounding box, so we can share the same name.
+
+*** TODO More operations, like reflect, repeat, etc.
+*** TODO Bounding box computation optimizations
+If we have a sphere, we know that rotating around its origin does not
+change the box.
+*** TODO &aux bindings
 Right now, if we want a complex operation within the escape forms that
 depends only on outer variables, we can bind them in a let in the outer.
 That's preferable to leaving the complex operation in the escape form,
@@ -146,7 +238,7 @@ we can, without adding extra syntax.
 For this, just need to parse the lambda-list.
 Can use the code I wrote in cartulary.
 
-** SOMEDAY Add define-op and local operation definitions with args
+*** SOMEDAY Add define-op and local operation definitions with args
 These need to be sure they do not reevaluate the args.
 Though note that any escape syntax *will* be reevaluated, since it is a
 macro, and only the args passed to the macro should be protected.
@@ -157,18 +249,39 @@ So it had better be basic.
 If the macro needs some complicated escape syntax for some reason, it
 will probably have to be implemented manually via defmacro.
 
-** CANCELED Expand escape form support
+Could define difference based on intersection and complement with this.
+And also exoskeleton, endoskeleton operations.
+*** SOMEDAY More constant-folding of the macro operations
+*** SOMEDAY Is :copy-point-p the best I can come up with...?
+I guess it doesn't matter if the DSL macro implementation is weird, as
+long as the macro impls can be decent.
+*** SOMEDAY Find better names for the inline functions of cesogen/fields
+Like pinvorient-identity-p...
+
+*** CANCELED Expand escape form support
 Like more than just function calls.
 This is useless because we can just call a lambda, or define a function outside
 and call it.
 Since with more complex forms, they won't be constant.
 
-** TODO More constant-folding of the macro operations
-** TODO More operations, like reflect, repeat, etc.
-** TODO Find better names for the inline functions of cesogen/fields
-Like pinvorient-identity-p...
-** TODO Check-type in the inline functions of cesogen/fields?
+** Current API naming ideas
+- Extract bound operations into separate library?
+- EXTENDED-NEGATE -> EXTENDED-/1?
+- /2 for the others?
+- LOWER-BOUND/UPPER-BOUND instead of LBOUND/UBOUND?
+- Maybe provide usable bound constructor that takes value and complement.
+  I didn't intend to use %make-bound so often.
+** API ideas
+- VTK has vtkBoundingBox which has operations on bounding boxes,
+  including ScaleAboutCenter, to deal with the skewed scaling of an
+  implicit function.
+  It has other good ideas for operations.
+  Maybe Imbrex bounds should return a bounding box object.
+  (bounds could be a bounding sphere, but I think it would be less
+  common, and could deal with that with a client subclass.)
 
+- thoughts: orient takes the center axis, i.e., along the origin, no?
+  would we want a orient-around-center?
 * SDF resources
 https://in4k.github.io/html_articles/hg_sdf.html
 https://computergraphics.stackexchange.com/questions/14220/approximating-surface-normals-from-signed-distance-bounds

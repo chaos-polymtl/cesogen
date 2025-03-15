@@ -13,9 +13,10 @@ See @CESOGEN-FIELDS.")
                     (#:proximity #:cesogen/proximity)
                     (#:serdes #:cesogen/serdes)
                     (#:a #:alexandria))
+  (:import-from #:pathname-utils)
   (:import-from #:introspect-environment)
   (:import-from #:mgl-pax #:defsection #:section #:macro)
-  (:shadow #:identity #:union #:intersection #:complement))
+  (:shadow #:identity #:union #:intersection #:complement #:boundp))
 (in-package #:cesogen/fields)
 
 ;;;* Documentation
@@ -313,6 +314,8 @@ If they're missing or NIL, the operations are skipped."
   "Return the angle between (X, Y, Z) and (0, 0, 1)."
   (declare (real x y z))
   (acos (the (float -1 1) (/ z (sqrt (+ (* x x) (* y y) (* z z)))))))
+
+;;;** SDF operations
 
 ;;; For move and scale is where the overhead of checking for the nop
 ;;; version might be greater than the actual operation, but only when
@@ -777,9 +780,13 @@ If they're missing or NIL, the operations are skipped."
            (eval/mutating-p f)))
       (t
        `(* (progn (pinvscale-into ,p ,k) ,f)
-         (if (vectorp ,k)
-             (min (aref ,k 0) (aref ,k 1) (aref ,k 2))
-             ,k))))))
+           ;; bauble.studio/help mentions that scale distorts the space by
+           ;; the smallest component of the vector.
+           ;; I guess that is what is happening here.
+           ;; I first saw this product in fogleman/sdf.
+           (if (vectorp ,k)
+               (min (aref ,k 0) (aref ,k 1) (aref ,k 2))
+               ,k))))))
 
 ;;; Could chain rotations by computing the final rotation matrix.
 (defmacro rotate (p f v angle)  ; angle in radians
@@ -819,6 +826,619 @@ If they're missing or NIL, the operations are skipped."
        (or (not (and (constantp v) (pinvorient-identity-p-into v)))
            (eval/mutating-p f)))
       (t `(progn (pinvorient-into ,p ,v) ,f)))))
+
+;;;** Bound operations
+
+;;; Infinity signs should be compared only with PLUSP and MINUSP, or via
+;;; INFINITY-SIGN.
+;;; The best would be via MINUSP, because nothing currently prevents
+;;; users from passing a sign of 0, for which SIGNUM returns 0.
+;;; This way, 0 implicitly means positive infinity.
+;;;
+;;; Another way this could be done, which would absolutely ensure the
+;;; sign is correct, is to defclass infinity and subclasses +infinity
+;;; and -infinity, which would specialize the accessor.
+;;; That would be more useful if we needed to specialize to positive or
+;;; negative infinity, which I don't need at the moment.
+(defstruct (infinity (:constructor %make-infinity (sign))
+                     (:predicate infinityp))
+  (sign 1 :type (or (eql -1) (eql 1)) :read-only t))
+
+(defun infinity (sign)
+  (when (zerop sign)
+    (error "Infinity cannot have zero sign."))
+  (%make-infinity (signum sign)))
+
+;;; (DEFCONSTANT +INF (INFINITY)) would be nice, but requires
+;;; ALEXANDRIA:DEFINE-CONSTANT.
+
+(defun +inf ()
+  (%make-infinity 1))
+
+(defun -inf ()
+  (%make-infinity -1))
+
+(defmethod print-object ((number infinity) stream)
+  (format stream "#.(~S)" (if (minusp (infinity-sign number)) '-inf '+inf))
+  number)
+
+(defun +infinityp (x)
+  (if (not (infinityp x)) nil (plusp (infinity-sign x))))
+
+(defun -infinityp (x)
+  (if (not (infinityp x)) nil (minusp (infinity-sign x))))
+
+(defgeneric extended-negate (a))
+(defgeneric extended+ (a b))
+(defgeneric extended* (a b))
+(defgeneric extended< (a b))
+(defgeneric extended> (a b))
+(defgeneric extended-min (a b))
+(defgeneric extended-max (a b))
+
+(defmethod extended-negate ((a real))
+  (- a))
+
+(defmethod extended-negate ((a infinity))
+  (infinity (- (infinity-sign a))))
+
+(defmethod extended+ ((a real) (b real))
+  (+ a b))
+
+(defmethod extended+ ((a real) (b infinity))
+  b)
+
+(defmethod extended+ ((a infinity) (b real))
+  a)
+
+(defmethod extended+ ((a infinity) (b infinity))
+  (cond ((eql (infinity-sign a) (infinity-sign b)) a)
+        (t (error "Cannot add ~S and ~S." a b))))
+
+(defmethod extended* ((a real) (b real))
+  (* a b))
+
+(defmethod extended* ((a real) (b infinity))
+  (when (zerop a)
+    (error "Cannot multiply zero and infinity."))
+  (infinity (* (signum a) (infinity-sign b))))
+
+(defmethod extended* ((a infinity) (b real))
+  (when (zerop b)
+    (error "Cannot multiply zero and infinity."))
+  (infinity (* (infinity-sign a) (signum b))))
+
+(defmethod extended* ((a infinity) (b infinity))
+  (infinity (* (infinity-sign a) (infinity-sign b))))
+
+(defmethod extended< ((a real) (b real))
+  (< a b))
+
+(defmethod extended< ((a real) (b infinity))
+  (+infinityp b))
+
+(defmethod extended< ((a infinity) (b real))
+  (-infinityp a))
+
+(defmethod extended< ((a infinity) (b infinity))
+  (and (-infinityp a) (+infinityp b)))
+
+(defmethod extended> ((a real) (b real))
+  (> a b))
+
+(defmethod extended> ((a real) (b infinity))
+  (-infinityp b))
+
+(defmethod extended> ((a infinity) (b real))
+  (+infinityp a))
+
+(defmethod extended> ((a infinity) (b infinity))
+  (and (+infinityp a) (-infinityp b)))
+
+(defmethod extended-min (a b)
+  (if (extended< a b) a b))
+
+(defmethod extended-max (a b)
+  (if (extended> a b) a b))
+
+;;; These operations on bounds exist only to facilitate boolean
+;;; operations on bounds.
+;;; They are only distantly related to the analogous arithmetic
+;;; operations.
+;;; For this reason, we cannot add or multiply two bounds, etc.
+
+(defgeneric bound+ (a b))
+(defgeneric bound* (a b))
+(defgeneric bound-min (a b))
+(defgeneric bound-max (a b))
+
+(defmethod bound+ (a b)
+  (error "Cannot add ~S and ~S." a b))
+
+(defmethod bound* (a b)
+  (error "Cannot multiply ~S and ~S." a b))
+
+;;; We can obtain a complemented bound only by complementing a bound.
+;;;
+;;; A bound always has infinity as one of its components, and may have
+;;; two.
+;;; When there are two, they are the same infinity.
+;;; Since LBOUND complement has to be negative infinity, and if infinity
+;;; value, both have to be identical, VALUE could be &optional and have
+;;; a default value of positive or negative infinity.
+;;; It would make the printed representation shorter.
+;;; But for now I will leave VALUE as required.
+;;;
+;;; Lower bounds have to be -inf, and +inf for upper?
+;;; Does it make sense to have +inf for a lower bound?
+(defstruct (bound (:constructor %make-bound (value complement))
+                  (:predicate boundp))
+  (value 0 :type (or real infinity) :read-only t)
+  (complement 0 :type (or real infinity) :read-only t))
+
+(defun lbound (value)
+  (declare ((or real infinity) value))
+  (unless (or (not (infinityp value)) (-infinityp value))
+    (error "~S cannot be a lower bound." value))
+  (%make-bound value (-inf)))
+
+(defun lboundp (bound)
+  (declare (bound bound))
+  (or (-infinityp (bound-complement bound))
+      (-infinityp (bound-value bound))))
+
+(defun ubound (value)
+  (declare ((or real infinity) value))
+  (unless (or (not (infinityp value)) (+infinityp value))
+    (error "~S cannot be an upper bound." value))
+  (%make-bound value (+inf)))
+
+(defun uboundp (bound)
+  (declare (bound bound))
+  (or (+infinityp (bound-complement bound))
+      (+infinityp (bound-value bound))))
+
+(defun complement-bound (bound)
+  (declare (bound bound))
+  (%make-bound (bound-complement bound) (bound-value bound)))
+
+(defmethod print-object ((bound bound) stream)
+  (let ((value (bound-value bound))
+        (complement (bound-complement bound))
+        (kind (if (lboundp bound) 'lbound 'ubound)))
+    (cond ((infinityp complement)
+           (format stream "#.(~S ~S)" kind value))
+          (t
+           (format stream "#.(~S #.(~S ~S))" 'complement-bound kind complement))))
+  bound)
+
+(defun infinity-bound-p (bound)
+  (and (infinityp (bound-value bound))
+       (infinityp (bound-complement bound))))
+
+(defmethod bound+ ((a real) (b bound))
+  (%make-bound (extended+ a (bound-value b))
+               (extended+ a (bound-complement b))))
+
+(defmethod bound+ ((a bound) (b real))
+  (%make-bound (extended+ b (bound-value a))
+               (extended+ b (bound-complement a))))
+
+(defmethod bound* ((a real) (b bound))
+  (%make-bound (extended* a (bound-value b))
+               (extended* a (bound-complement b))))
+
+(defmethod bound* ((a bound) (b real))
+  (%make-bound (extended* b (bound-value a))
+               (extended* b (bound-complement a))))
+
+(defmethod bound-min ((a bound) (b bound))
+  ;; Min/max because of De Morgan's laws.
+  (%make-bound (extended-min (bound-value a) (bound-value b))
+               (extended-max (bound-complement a) (bound-complement b))))
+
+(defmethod bound-max ((a bound) (b bound))
+  ;; Max/min because of De Morgan's laws.
+  (%make-bound (extended-max (bound-value a) (bound-value b))
+               (extended-min (bound-complement a) (bound-complement b))))
+
+(defstruct (bounds (:constructor %make-bounds (lx ly lz ux uy uz))
+                   (:predicate boundsp))
+  (lx (lbound (-inf)) :type bound :read-only t)
+  (ly (lbound (-inf)) :type bound :read-only t)
+  (lz (lbound (-inf)) :type bound :read-only t)
+  (ux (lbound (+inf)) :type bound :read-only t)
+  (uy (lbound (+inf)) :type bound :read-only t)
+  (uz (lbound (+inf)) :type bound :read-only t))
+
+;;; Complementing bounds is not the same as complementing infinity.
+;;; LOWER's real complement starts at -Inf because it has to invert that way.
+;;;
+;;; Ok, remember, complement just takes the negative of the function.
+;;; Not the opposite bounds.
+;;; So complement of gyroid bounding box is still infinity.
+;;; But that's because the initial bounding box is infinity.
+;;;
+;;; But now, if bounding box is empty...
+;;; Basically, can we have a Inf .. -Inf bounding box?
+;;; I don't think so...
+;;;
+;;; TODO: Basically take all the shapes I know and what is complement of them?
+;;; Think of half-planes too, etc.
+;;;
+;;; TODO: Forbid +inf for lower bound, etc.?
+;;;
+;;; There are two ways to deal with COMPLEMENT*.
+;;; If the lower and upper complements are -inf and +inf, regardless of the actual bounds,
+;;; in which case when complementing, we just complement in place;
+;;; or the lower and upper complements are +inf and -inf, in which case we have to swap
+;;; the lower and upper bounds and also complement them.
+;;;
+;;; For basic cases, it's about the same, but when complementing a
+;;; half-infinite volume, e.g., the whole +x volume in 2D or 3D, it
+;;; changes a bit.
+;;; For complement, it's not a really big deal, I guess it will depend
+;;; on the other operations, union, intersection, etc.
+;;;
+;;; XXX empty cases with infinities I'm not sure.
+;;; In that, is it for sure that lower bounds must always be -inf, upper
+;;; +inf??
+;;; I can have empty bounds when lower is greater than upper, but do the
+;;; infs have to remain static?
+(defun bounds (lx ly lz ux uy uz)
+  (flet ((lower (x)
+           (cond ((not (boundp x)) (lbound x))
+                 ((lboundp x) x)
+                 (t (error "~S is not a lower bound." x))))
+         (upper (x)
+           (cond ((not (boundp x)) (ubound x))
+                 ((uboundp x) x)
+                 (t (error "~S is not an upper bound." x)))))
+    (%make-bounds (lower lx) (lower ly) (lower lz)
+                  (upper ux) (upper uy) (upper uz))))
+
+(defun format-bound (stream object &rest args)
+  (declare (ignore args))
+  (flet ((format-component (stream object)
+           (cond ((+infinityp object) (write-string "+inf" stream))
+                 ((-infinityp object) (write-string "-inf" stream))
+                 (t (prin1 object stream)))))
+    (cond (*print-readably* (prin1 object stream))
+          (t (let ((value (bound-value object))
+                   (complement (bound-complement object)))
+               ;; Either the value or the complement is infinity, so if
+               ;; the complement is finite, it is what we are interested
+               ;; in printing.
+               ;; The parenthesized complement output matches how
+               ;; complemented bounds omit the infinity when printing.
+               (cond ((infinityp complement)
+                      (format-component stream value))
+                     (t
+                      (write-string "(" stream)
+                      (format-component stream complement)
+                      (write-string ")" stream))))))))
+
+(defmethod print-object ((bounds bounds) stream)
+  (format stream "~A~S " (if *print-readably* "#.(" "#<") 'bounds)
+  (format-bound stream (bounds-lx bounds))
+  (write-char #\  stream)
+  (format-bound stream (bounds-ly bounds))
+  (write-char #\  stream)
+  (format-bound stream (bounds-lz bounds))
+  (write-char #\  stream)
+  (format-bound stream (bounds-ux bounds))
+  (write-char #\  stream)
+  (format-bound stream (bounds-uy bounds))
+  (write-char #\  stream)
+  (format-bound stream (bounds-uz bounds))
+  (write-string (if *print-readably* ")" ">") stream)
+  bounds)
+
+;;; Simple cases:
+;;;
+;;;   (complement* (bounds -1 -1 -1 1 1 1))
+;;;   ;; => #<BOUNDS (-1) (-1) (-1) (1) (1) (1)>
+;;;   (complement* (complement* (bounds -1 -1 -1 1 1 1)))
+;;;   ;; => #<BOUNDS -1 -1 -1 1 1 1>
+;;;   (complement* (bounds -1 -1 (-inf) 1 1 (+inf)))
+;;;   ;; => #<BOUNDS (-1) (-1) -inf (1) (1) +inf>
+;;;
+;;; Although for a given equation we can have an object occupying a
+;;; half-space (4 quadrants unbounded), e.g., the +z half-space, we
+;;; cannot assume that its complement will occupy only the -z
+;;; half-space, because the object could be a half-space TPMS, which
+;;; when complemented actually occupies the whole space.
+;;; As for quarter-spaces (2 quadrants unbounded) and eighth-spaces (1
+;;; quadrant unbounded), complementing them would always occupy the
+;;; whole space.
+;;;
+;;; Half, quarter and eighth spaces:
+;;;
+;;;   (complement* (bounds (-inf) (-inf) 0 (+inf) (+inf) (+inf)))
+;;;   ;; => #<BOUNDS -inf -inf (0) +inf +inf +inf>
+;;;   (complement* (bounds (-inf) 0 0 (+inf) (+inf) (+inf)))
+;;;   ;; => #<BOUNDS -inf (0) (0) +inf +inf +inf>
+;;;   (complement* (bounds 0 0 0 (+inf) (+inf) (+inf)))
+;;;   ;; => #<BOUNDS (0) (0) (0) +inf +inf +inf>
+(defun complement* (a)
+  (declare (bounds a))
+  (bounds (complement-bound (bounds-lx a))
+          (complement-bound (bounds-ly a))
+          (complement-bound (bounds-lz a))
+          (complement-bound (bounds-ux a))
+          (complement-bound (bounds-uy a))
+          (complement-bound (bounds-uz a))))
+
+;;; Basic cases:
+;;;
+;;;   (union* (bounds -1 -1 -1 1 1 1) (bounds 0 0 0 2 2 2))
+;;;   ;; => #<BOUNDS -1 -1 -1 2 2 2>
+;;;   (union* (bounds -2 -2 -2 -1 -1 -1) (bounds 1 1 1 2 2 2))
+;;;   ;; => #<BOUNDS -2 -2 -2 2 2 2>
+;;;   (union* (bounds -1 -1 (-inf) 1 1 1) (bounds 0 0 0 2 2 (+inf)))
+;;;   ;; => #<BOUNDS -1 -1 -inf 2 2 +inf>
+;;;
+;;; De Morgan's law for complemented intersection:
+;;;
+;;;   (union* (complement* (bounds -1 -1 -1 1 1 1)) (complement* (bounds 0 0 0 2 2 2)))
+;;;   ;; => #<BOUNDS (0) (0) (0) (1) (1) (1)>
+;;;   (union* (complement* (bounds -2 -2 -2 -1 -1 -1)) (complement* (bounds 1 1 1 2 2 2)))
+;;;   ;; => #<BOUNDS (1) (1) (1) (-1) (-1) (-1)>
+;;;   (union* (complement* (bounds -1 -1 -1 1 1 1)) (bounds 0 0 0 2 2 2))
+;;;   ;; => #<BOUNDS (-1) (-1) (-1) (1) (1) (1)>
+;;;   (union* (complement* (bounds -1 -1 (-inf) 1 1 1)) (complement* (bounds 0 0 0 2 2 (+inf))))
+;;;   ;; => #<BOUNDS (0) (0) (0) (1) (1) (1)>
+(defun union* (a b)
+  (declare (bounds a b))
+  (bounds (bound-min (bounds-lx a) (bounds-lx b))
+          (bound-min (bounds-ly a) (bounds-ly b))
+          (bound-min (bounds-lz a) (bounds-lz b))
+          (bound-max (bounds-ux a) (bounds-ux b))
+          (bound-max (bounds-uy a) (bounds-uy b))
+          (bound-max (bounds-uz a) (bounds-uz b))))
+
+;;; Basic cases:
+;;;
+;;;   (intersection* (bounds -1 -1 -1 1 1 1) (bounds 0 0 0 2 2 2))
+;;;   ;; => #<BOUNDS 0 0 0 1 1 1>
+;;;   (intersection* (bounds -2 -2 -2 -1 -1 -1) (bounds 1 1 1 2 2 2))
+;;;   ;; => #<BOUNDS 1 1 1 -1 -1 -1>
+;;;   (complement* (intersection* (bounds -2 -2 -2 -1 -1 -1) (bounds 1 1 1 2 2 2)))
+;;;   ;; => #<BOUNDS (1) (1) (1) (-1) (-1) (-1)>
+;;;   (intersection* (bounds -1 -1 (-inf) 1 1 1) (bounds 0 0 0 2 2 (+inf)))
+;;;   ;; => #<BOUNDS 0 0 0 1 1 1>
+;;;
+;;; De Morgan's law for complemented union:
+;;;
+;;;   (intersection* (complement* (bounds -1 -1 -1 1 1 1)) (complement* (bounds 0 0 0 2 2 2)))
+;;;   ;; => #<BOUNDS (-1) (-1) (-1) (2) (2) (2)>
+;;;   (intersection* (complement* (bounds -1 -1 -1 1 1 1)) (bounds 0 0 0 2 2 2))
+;;;   ;; => #<BOUNDS 0 0 0 2 2 2>
+;;;   (intersection* (complement* (bounds -1 -1 (-inf) 1 1 1)) (complement* (bounds 0 0 0 2 2 (+inf))))
+;;;   ;; => #<BOUNDS (-1) (-1) -inf (2) (2) +inf>
+(defun intersection* (a b)
+  (declare (bounds a b))
+  (bounds (bound-max (bounds-lx a) (bounds-lx b))
+          (bound-max (bounds-ly a) (bounds-ly b))
+          (bound-max (bounds-lz a) (bounds-lz b))
+          (bound-min (bounds-ux a) (bounds-ux b))
+          (bound-min (bounds-uy a) (bounds-uy b))
+          (bound-min (bounds-uz a) (bounds-uz b))))
+
+(defun difference* (a b)
+  (declare (bounds a b))
+  (intersection* a (complement* b)))
+
+;;; Cases:
+;;;
+;;;   (offset* (bounds -1 -1 -1 1 1 1) 1)
+;;;   ;; => #<BOUNDS -2 -2 -2 2 2 2>
+;;;   (offset* (bounds -1 -1 (-inf) 1 1 (+inf)) 1)
+;;;   ;; => #<BOUNDS -2 -2 -inf 2 2 +inf>
+(defun offset* (a d)
+  (declare (bounds a)
+           (real d))
+  (bounds (bound+ (bounds-lx a) (- d))
+          (bound+ (bounds-ly a) (- d))
+          (bound+ (bounds-lz a) (- d))
+          (bound+ (bounds-ux a) d)
+          (bound+ (bounds-uy a) d)
+          (bound+ (bounds-uz a) d)))
+
+;;; Cases:
+;;;
+;;;   (shell* (bounds -1 -1 -1 1 1 1) 2)
+;;;   ;; => #<BOUNDS -2 -2 -2 2 2 2>
+;;;   (shell* (bounds -1 -1 (-inf) 1 1 (+inf)) 2)
+;;;   ;; => #<BOUNDS -2 -2 -inf 2 2 +inf>
+(defun shell* (a d)
+  (declare (bounds a)
+           (real d))
+  (let ((d/2 (/ d 2)))
+    (bounds (bound+ (bounds-lx a) (- d/2))
+            (bound+ (bounds-ly a) (- d/2))
+            (bound+ (bounds-lz a) (- d/2))
+            (bound+ (bounds-ux a) d/2)
+            (bound+ (bounds-uy a) d/2)
+            (bound+ (bounds-uz a) d/2))))
+
+;;; Cases:
+;;;
+;;;   (move* (bounds -1 -1 -1 1 1 1) #(1 1 1))
+;;;   ;; => #<BOUNDS 0 0 0 2 2 2>
+;;;   (move* (bounds -1 -1 (-inf) 1 1 (+inf)) #(1 1 1))
+;;;   ;; => #<BOUNDS 0 0 -inf 2 2 +inf>
+(defun move* (a d)
+  (declare (bounds a)
+           ((vector * 3) d))
+  (bounds (bound+ (bounds-lx a) (aref d 0))
+          (bound+ (bounds-ly a) (aref d 1))
+          (bound+ (bounds-lz a) (aref d 2))
+          (bound+ (bounds-ux a) (aref d 0))
+          (bound+ (bounds-uy a) (aref d 1))
+          (bound+ (bounds-uz a) (aref d 2))))
+
+;;; Positive cases:
+;;;
+;;;   (scale* (bounds -1 -1 -1 1 1 1) 2)
+;;;   ;; => #<BOUNDS -2 -2 -2 2 2 2>
+;;;   (scale* (bounds -1 -1 -1 1 1 1) #(1 2 3))
+;;;   ;; => #<BOUNDS -1 -2 -3 1 2 3>
+;;;   (scale* (bounds -1 -1 (-inf) 1 1 (+inf)) 2)
+;;;   ;; => #<BOUNDS -2 -2 -inf 2 2 +inf>
+;;;   (scale* (bounds -1 -1 (-inf) 1 1 (+inf)) #(1 2 3))
+;;;   ;; => #<BOUNDS -1 -2 -inf 1 2 +inf>
+;;;
+;;; Negative cases:
+;;;
+;;;   (scale* (bounds -1 -1 -1 1 1 1) -2)
+;;;   ;; => #<BOUNDS -2 -2 -2 2 2 2>
+;;;   (scale* (bounds -1 -1 (-inf) 1 1 (+inf)) -2)
+;;;   ;; => #<BOUNDS -2 -2 -inf 2 2 +inf>
+(defun scale* (a k)
+  (declare (bounds a)
+           ((or real (vector * 3)) k))
+  (let ((lx (bounds-lx a))
+        (ly (bounds-ly a))
+        (lz (bounds-lz a))
+        (ux (bounds-ux a))
+        (uy (bounds-uy a))
+        (uz (bounds-uz a))
+        (kx (if (vectorp k) (aref k 0) k))
+        (ky (if (vectorp k) (aref k 1) k))
+        (kz (if (vectorp k) (aref k 2) k)))
+    (when (or (zerop kx) (zerop ky) (zerop kz))
+      (error "Cannot scale by 0."))
+    (bounds (bound* kx (if (minusp kx) ux lx))
+            (bound* ky (if (minusp ky) uy ly))
+            (bound* kz (if (minusp kz) uz lz))
+            (bound* kx (if (minusp kx) lx ux))
+            (bound* ky (if (minusp ky) ly uy))
+            (bound* kz (if (minusp kz) lz uz)))))
+
+;;; Cases:
+;;;
+;;;   (rotate* (bounds 0 0 0 1 1 1) #(0 0 1) (* 2 pi))
+;;;   ;; => #<BOUNDS 0.0d0 -2.4492935982947064d-16 0 1.0000000000000002d0 1.0d0 1>
+;;;   (rotate* (bounds 0 0 0 1 1 1) #(0 0 1) pi)
+;;;   ;; => #<BOUNDS -1.0000000000000002d0 -1.0d0 0 -0.0d0 1.2246467991473532d-16 1>
+;;;   (rotate* (bounds 0 0 0 1 1 1) #(0 0 1) (/ pi 4))
+;;;   ;; => #<BOUNDS -0.7071067811865475d0 0.0d0 0 0.7071067811865476d0 1.414213562373095d0 1>
+;;;   (rotate* (complement* (bounds 0 0 0 1 1 1)) #(0 0 1) (/ pi 4))
+;;;   ;; => #<BOUNDS (-0.7071067811865475d0) (0.0d0) (0) (0.7071067811865476d0) (1.414213562373095d0) (1)>
+(defun rotate* (a v angle)
+  (declare (bounds a)
+           ((vector * 3) v)
+           (real angle))
+  ;; Checking if the angle is a multiple of pi/2 is risky, and anyway
+  ;; the result will most likely be boxed at the end.
+  ;; But we are already checking for 0, maybe a threshold a few times
+  ;; the appropriate FLOAT-EPSILON would be sufficient.
+  ;;
+  ;; If we do that, then we could also store the rotation of an infinity
+  ;; or complemented bounding box, and if the final rotation (after
+  ;; several rotations) ends up being a multiple of pi/2 we could
+  ;; compute it.
+  (flet ((bound-real (bound)
+           (let ((value (bound-value bound)))
+             (if (infinityp value) (bound-complement bound) value)))
+         ;; XXX Does complementing the result if only one of the initial bounds
+         ;; is infinity make sense?
+         ;; I don't think I have tested that case.
+         (min* (l0 u0 number &rest numbers)
+           (let ((bound (lbound (reduce #'min numbers :initial-value number))))
+             (if (or (infinityp (bound-value l0))
+                     (infinityp (bound-value u0)))
+                 (complement-bound bound) bound)))
+         (max* (l0 u0 number &rest numbers)
+           (let ((bound (ubound (reduce #'max numbers :initial-value number))))
+             (if (or (infinityp (bound-value l0))
+                     (infinityp (bound-value u0)))
+                 (complement-bound bound) bound))))
+    (let ((vx (aref v 0))
+          (vy (aref v 1))
+          (vz (aref v 2)))
+      (cond
+        ((and (zerop vx) (zerop vy) (zerop vz))
+         (error "Cannot rotate about the zero vector."))
+        ((zerop angle) a)
+        (t
+         (let ((lx (bounds-lx a))
+               (ly (bounds-ly a))
+               (lz (bounds-lz a))
+               (ux (bounds-ux a))
+               (uy (bounds-uy a))
+               (uz (bounds-uz a)))
+           (cond
+             ((not (or (infinity-bound-p lx) (infinity-bound-p ly) (infinity-bound-p lz)
+                       (infinity-bound-p ux) (infinity-bound-p uy) (infinity-bound-p uz)))
+              (let* ((l (vector (bound-real lx) (bound-real ly) (bound-real lz)))
+                     (u (vector (bound-real ux) (bound-real uy) (bound-real uz)))
+                     (p0 l)
+                     (p1 (vector (aref u 0) (aref l 1) (aref l 2)))
+                     (p2 (vector (aref l 0) (aref u 1) (aref l 2)))
+                     (p3 (vector (aref u 0) (aref u 1) (aref l 2)))
+                     (p4 (vector (aref l 0) (aref l 1) (aref u 2)))
+                     (p5 (vector (aref u 0) (aref l 1) (aref u 2)))
+                     (p6 (vector (aref l 0) (aref u 1) (aref u 2)))
+                     (p7 u))
+                ;; Could optimize with X-AXIS-P, etc., but the bounding box
+                ;; is evaluated much less often than the SDF, so it's not worth it.
+                (protate-into p0 v angle)
+                (protate-into p1 v angle)
+                (protate-into p2 v angle)
+                (protate-into p3 v angle)
+                (protate-into p4 v angle)
+                (protate-into p5 v angle)
+                (protate-into p6 v angle)
+                (protate-into p7 v angle)
+                (bounds (min* lx ux
+                              (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0)
+                              (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                        (min* ly uy
+                              (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1)
+                              (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                        (min* lz uz
+                              (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2)
+                              (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
+                        (max* lx ux
+                              (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0)
+                              (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                        (max* ly uy
+                              (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1)
+                              (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                        (max* lz uz
+                              (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2)
+                              (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2)))))
+             ((and (zerop vy) (zerop vz)) (bounds lx (-inf) (-inf) ux (+inf) (+inf)))
+             ((and (zerop vx) (zerop vz)) (bounds (-inf) ly (-inf) (+inf) uy (+inf)))
+             ((and (zerop vx) (zerop vy)) (bounds (-inf) (-inf) lz (+inf) (+inf) uz))
+             (t (bounds (-inf) (-inf) (-inf) (+inf) (+inf) (+inf))))))))))
+
+;;; Cases:
+;;;
+;;;   (orient* (bounds 0 0 0 1 1 1) #(0 0 1))
+;;;   ;; => #<BOUNDS 0 0 0 1 1 1>
+;;;   (orient* (bounds 0 0 0 1 1 1) #(0 0 -1)) ; FIXME
+;;;   (orient* (bounds 0 0 0 1 1 1) #(1 0 0))
+;;;   ;; => #<BOUNDS -4.371139e-8 0 -1.0 1.0 1 -0.0>
+(defun orient* (a v)
+  (declare (bounds a)
+           ((vector * 3) v))
+  (let ((vx (aref v 0))
+        (vy (aref v 1))
+        (vz (aref v 2)))
+    (cond ((and (zerop vx) (zerop vy) (zerop vz))
+           (error "Cannot orient along the zero vector."))
+          ((and (zerop vx) (zerop vy) (plusp vz)) a)
+          ((and (zerop vx) (zerop vy) (minusp vz))
+           (error "ahhh"))
+          ;; Could fall back on the actual orient operation, but would need to
+          ;; handle all the infinities like in ROTATE*.
+          (t
+           (rotate* a (multiple-value-bind (u v w) (cross/zp vx vy vz)
+                        (make-array 3 :initial-contents (list u v w)))
+                    (angle-between/z vx vy vz))))))
 
 ;;;** Primitive shapes
 
@@ -1313,6 +1933,7 @@ The unit cell is of size 1×1×1."
 
 (defsection @operations (:title "Operations")
   (make-sdf macro)
+  (sdf-lambda macro)
   (identity function)
   (complement function)
   (union function)
@@ -1325,7 +1946,7 @@ The unit cell is of size 1×1×1."
   (rotate function)
   (orient function)
   (equation function)
-  (generate-sdf function))
+  (parse-sdf function))
 
 ;;; Can parse forms consisting only of function or lambda calls, so use
 ;;; a lambda to have access to macros.
@@ -1369,6 +1990,37 @@ The unit cell is of size 1×1×1."
 #+(or) (unquote-free-variables 'x '(x))
 
 ;;; TODO Describe the grammar of OPERATION.
+;;;
+;;; Notes on syntax:
+;;;
+;;; (foo [args*]) is an operation form.
+;;; If it contains no child operation forms, it is a function form.
+;;;
+;;; ((foo) [args*]) is a special function form, and can contain
+;;; more forms, without being detected as a higher-order operation form.
+;;;
+;;; In particular, this allows ((foo)) to retrieve the function from the
+;;; foo variable, (('foo)) to apply late binding, and ((#'foo)) which is
+;;; identical to (foo).
+;;;
+;;; To escape arguments rather than functions, the syntax is the same
+;;; except that the function name is nil, so (() (- d)).
+;;;
+;;; We cannot special-case QUOTE and FUNCTION to allow omitting the
+;;; leading () for arguments, because ((-)) would not be the same as (()
+;;; (-)).
+;;;
+;;; It would be possible to have an escape form for the function name —
+;;; it is compatible with the current syntax, e.g., (((identity 'foo)))
+;;; — but the usefulness is questionable, so it is not implemented.
+;;;
+;;; Note on inlining:
+;;;
+;;; If the primitive SDFs are defined as inline functions, SDF-LAMBDA
+;;; will produce a fully inlined function.
+;;; If for some reason that is undesirable, intermediate SDFs must be
+;;; compiled separately.
+;;; The reason for inlining is so the types are automatically detected.
 ;;;
 ;;; Limitation on escaped form evaluation:
 ;;;
@@ -1502,7 +2154,7 @@ The unit cell is of size 1×1×1."
     (error "Full lambda list syntax is currently unsupported."))
   ;; TODO: syntax check local-operations here
   (let ((local-operations (if (listp (caar body)) (reverse (pop body)) nil)) ; reverse so that later take precedence
-        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil)))
+        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (cdr (pop body)) nil)))
     (destructuring-bind (point . lambda-list-rest) lambda-list
       (declare (ignore lambda-list-rest))
       (labels ((operation-form-p (form) ; not a standard Lisp form, but a special, operation form
@@ -1522,6 +2174,7 @@ The unit cell is of size 1×1×1."
                         ;; Cases:
                         ;;
                         ;;   (let ((f #'sphere)) (expand-sdf-lambda (p) () ((f))))
+                        ;;   (eval `(expand-sdf-lambda (p) () ((,#'sphere))))
                         ;;   (expand-sdf-lambda (p) () (('sphere)))
                         ;;   (expand-sdf-lambda (p) () ((#'sphere)))
                         (t (destructuring-bind (name . args) (first form)
@@ -1798,7 +2451,7 @@ The unit cell is of size 1×1×1."
             ;; this macro cannot be defined to produce just the inner body, lest we walk it
             ;; again in SDF-LAMBDA, which would defeat the purpose of producing the body.
             ``(lambda ,',lambda-list
-                ,@',(if (null declarations) '() `(,declarations))
+                ,@',(if (null declarations) '() `((declare ,@declarations)))
                 ,,(expand-operation/with-point operation))))))))
 
 #+(or)
@@ -1868,7 +2521,7 @@ The unit cell is of size 1×1×1."
 ;;; others, especially if I give keyword args to the constructors.
 (defmacro expand-sdf-lambda* (lambda-list &body body)
   (let ((local-operations (if (listp (caar body)) (pop body) nil))
-        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil)))
+        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (cdr (pop body)) nil)))
     `(expand-sdf-lambda ,lambda-list
        ((f* intersection) ; netgen does *+- for intersection, union, difference
         (f+ union)
@@ -1885,7 +2538,7 @@ The unit cell is of size 1×1×1."
 
 (defmacro sdf-lambda* (lambda-list &body body)
   (let ((local-operations (if (listp (caar body)) (pop body) nil))
-        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil)))
+        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (cdr (pop body)) nil)))
     `(sdf-lambda ,lambda-list
        ((f* intersection) ; netgen does *+- for intersection, union, difference
         (f+ union)
@@ -1902,7 +2555,7 @@ The unit cell is of size 1×1×1."
 
 (defmacro define-sdf* (name lambda-list &body body)
   (let ((local-operations (if (listp (caar body)) (pop body) nil))
-        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (pop body) nil)))
+        (declarations (if (and (listp (car body)) (eq 'declare (caar body))) (cdr (pop body)) nil)))
     `(define-sdf ,name ,lambda-list
        ((f* intersection) ; netgen does *+- for intersection, union, difference
         (f+ union)
@@ -1917,12 +2570,16 @@ The unit cell is of size 1×1×1."
                 ,@declarations)
        ,@body)))
 
+;;; Keep original name while I port everything.
 ;;;
 ;;; To silence warnings via DECLARE, would need to put the DECLARE form
 ;;; into SDF-LAMBDA.
 (defmacro make-sdf (operation)
   `(let ((*error-output* (make-broadcast-stream)))
-     (values (compile nil (sdf-lambda* (point) ,operation)))))
+     (values (compile nil (expand-sdf-lambda (point)
+                            (declare (optimize speed)
+                                     ((simple-array double-float (3)) point))
+                            ,operation)))))
 
 ;;; TODO Mention which operations are inexact.
 
@@ -2682,521 +3339,293 @@ difference."
 
 ;;;** Previously cesogen/all.lisp
 
-;;; TODO Hash table? I would like the functions to be macroexpanded though.
-(defvar *sdf-functions*
-  `(("sphere" . sphere)
-    ("cylinder" . cylinder)
-    ("box" . box)
-    ("tpms.gyroid" . gyroid)            ; G alias?
-    ("tpms.d" . d-surface)
-    ("tpms.p" . p-surface)
-    ("tpms.iwp" . iwp-surface)
-    ("tpms.neovius" . neovius)          ; C(P) alias?
-    ("tpms.cy" . cy-surface)
-    ("tpms.lidinoid" . lidinoid)        ; L alias?
-    ("tpms.octo" . octo-surface)
-    ("tpms.frd" . frd-surface)
-    ("tpms.s" . s-surface)
-    ("tpms.ppcp" . p+cp-surface)
-    ("tpms.splitp" . split-p)
-    ("tpms.f" . f-surface)
-    ("tpms.cd" . cd-surface)
-    ("tpms.gp" . gp-surface)
-    ("tpms.gp2" . gp2-surface)
-    ("tpms.dp" . dp-surface)
-    ("tpms.k" . k-surface)
-    ("tpms.cs" . cs-surface)
-    ("tpms.y" . y-surface)
-    ("tpms.pmy" . pmy-surface)
-    ("tpms.cpmy)" . cpmy-surface)
-    ("tpms.ci2yss" . c-i2-y**-surface)
-    ("tpms.w" . w-surface)
-    ("tpms.qs" . q*-surface)
-    ("tpms.cg" . cg-surface)
-    ("tpms.slottedp" . slotted-p)))
+;;; ((STRING-NAME SYMBOL-NAME N-LEFT-ARGS RIGHT-ARG-TYPES KNOWN-BBOX/BBOX-OPERATION) ...)
+;;;
+;;; TODO Hash table?
+(defparameter *sdf-operations*
+  `(("sphere" sphere 0 () ,(bounds -1 -1 -1 1 1 1)) ; 1-sphere of 2-norm
+    ("cylinder" cylinder 0 () ,(bounds -1 -1 (-inf) 1 1 (+inf)))
+    ("box" box 0 () ,(bounds -1 -1 -1 1 1 1))  ; 1-sphere of infinity norm
+    ("tpms.gyroid" gyroid 0 ())         ; G alias?
+    ("tpms.d" d-surface 0 ())
+    ("tpms.p" p-surface 0 ())
+    ("tpms.iwp" iwp-surface 0 ())
+    ("tpms.neovius" neovius 0 ())       ; C(P) alias?
+    ("tpms.cy" cy-surface 0 ())
+    ("tpms.lidinoid" lidinoid 0 ())     ; L alias?
+    ("tpms.octo" octo-surface 0 ())
+    ("tpms.frd" frd-surface 0 ())
+    ("tpms.s" s-surface 0 ())
+    ("tpms.ppcp" p+cp-surface 0 ())
+    ("tpms.splitp" split-p 0 ())
+    ("tpms.f" f-surface 0 ())
+    ("tpms.cd" cd-surface 0 ())
+    ("tpms.gp" gp-surface 0 ())
+    ("tpms.gp2" gp2-surface 0 ())
+    ("tpms.dp" dp-surface 0 ())
+    ("tpms.k" k-surface 0 ())
+    ("tpms.cs" cs-surface 0 ())
+    ("tpms.y" y-surface 0 ())
+    ("tpms.pmy" pmy-surface 0 ())
+    ("tpms.cpmy 0 ())" cpmy-surface 0 ())
+    ("tpms.ci2yss" c-i2-y**-surface 0 ())
+    ("tpms.w" w-surface 0 ())
+    ("tpms.qs" q*-surface 0 ())
+    ("tpms.cg" cg-surface 0 ())
+    ("tpms.slottedp" slotted-p 0 ())
+    ;; The file and equation operations are different because they need
+    ;; to fill the DSL manually.
+    ;; Could extract the functions and simplify everything.
+    ("file" nil 0 (t))
+    ("equation" nil 0 (t))
+    ("offset" offset 1 (number) offset*)
+    ("shell" shell 1 (number) shell*)
+    ("move" move 1 (vector) move*)
+    ("scale" scale 1 ((or number vector)) scale*)
+    ("rotate" rotate 1 (vector number) rotate*)
+    ("orient" orient 1 (vector) orient*)
+    ("complement" complement 1 () complement*)
+    ("union" union 2 () union*)
+    ("intersection" intersection 2 () intersection*)
+    ("difference" difference 2 () difference*)))
 
-;;; Unary on SDF and no extra argument.
-(defvar *sdf-nilary-operations*
-  `(("complement" . complement)))
-
-;;; Unary on SDF and single extra argument.
-(defvar *sdf-unary-operations*
-  `(("offset" . offset)
-    ("shell" . shell)
-    ("move" . move)
-    ("scale" . scale)
-    ("rotate" . rotate)
-    ("orient" . orient)
-    ;; ("equation" . equation)
-    ))
-
-;;; Binary on SDFs and no extra argument.
-(defvar *sdf-binary-operations*
-  `(("union" . union)
-    ("intersection" . intersection)
-    ("difference" . difference)))
-
+;;; Could improve the error message on empty string,
+;;; especially when parsing from command-line arguments.
 (defun parse-number* (string)
   (handler-case (eval (parse-arithmetic string))
     (error ()
       (error "~S is not a number." string))))
 
 (defun parse-vector (string &optional (length 3))
-  (let ((v (map 'vector #'parse-number* (uiop:split-string string :separator '(#\,)))))
-    (unless (= (length v) length)
-      (let ((diff (- (length v) length)))
+  (let ((result (coerce (loop for start = 0 then (1+ end)
+                              for end = (position #\, string :start start)
+                              for number = (subseq string start end)
+                              do (when (zerop (length number))
+                                   (error "Empty component in vector ~S." string))
+                              collect (handler-case (parse-number* number)
+                                        (error ()
+                                          (error "~S is not a number in vector ~S."
+                                                 number string)))
+                              until (null end))
+                        'vector)))
+    (unless (= (length result) length)
+      (let ((diff (- (length result) length)))
         (error "~S has ~A too ~:[few~;many~] components."
                string (abs diff) (plusp diff))))
-    v))
+    result))
 
-(defun parse-operation-arguments (string)
-  (if (find #\, string) ; FIXME This will break when multiple-argument functions are added.
-      (parse-vector string 3)
-      (parse-number* string)))
+(defun parse-operation-argument (string type)
+  (cond
+    ((eq type t) string)
+    ((eq type 'number) (parse-number* string))
+    ((eq type 'vector) (parse-vector string))
+    ((equal type '(or number vector))
+     (if (find #\, string)
+         (parse-vector string 3)
+         (parse-number* string)))
+    (t (error "Operation argument type ~S is unknown." type))))
 
-(defun evaluate-bounding-box (operation)
-  (labels ((min* (a b)
-             (let ((a1 (if (listp a) (first a) a))
-                   (b1 (if (listp b) (first b) b)))
-               (cond ((eq a1 :-infinity) a)
-                     ((eq a1 :+infinity) b)
-                     ((eq b1 :-infinity) b)
-                     ((eq b1 :+infinity) a)
-                     ((< a1 b1) a)
-                     (t b))))
-           (max* (a b)
-             (let ((a1 (if (listp a) (first a) a))
-                   (b1 (if (listp b) (first b) b)))
-               (cond ((eq a1 :-infinity) b)
-                     ((eq a1 :+infinity) a)
-                     ((eq b1 :-infinity) a)
-                     ((eq b1 :+infinity) b)
-                     ((> a1 b1) a)
-                     (t b))))
-           ;; TODO (arithmetic-op #'+ ...), etc., that deals with
-           ;; infinity.
-           (add-scalar (number scalar)
-             (typecase number
-               (number (+ number scalar))
-               (list (list (first number)
-                           (+ (second number) scalar)))
-               (t number)))
-           (sub-scalar (number scalar)
-             (add-scalar number (- scalar)))
-           (mul-scalar (number scalar)
-             (typecase number
-               (number (* number scalar))
-               (list (list (first number)
-                           (* (second number) scalar)))
-               (t number)))
-           (complement-lower (number)
-             (typecase number
-               (number (list :-infinity number))
-               (list (second number))
-               (t number)))
-           (complement-upper (number)
-             (typecase number
-               (number (list :+infinity number))
-               (list (second number))
-               (t number)))
-           (complement (a)
-             (vector (complement-lower (aref a 0))
-                     (complement-lower (aref a 1))
-                     (complement-lower (aref a 2))
-                     (complement-upper (aref a 3))
-                     (complement-upper (aref a 4))
-                     (complement-upper (aref a 5))))
-           (min/boolean (a b)
-             (if (and (listp a) (listp b))
-                 (list (min* (first a) (first b))
-                       (max (second a) (second b)))
-                 (min* a b)))
-           (max/boolean (a b)
-             (if (and (listp a) (listp b))
-                 (list (max* (first a) (first b))
-                       (min (second a) (second b)))
-                 (max* a b)))
-           ;; FIXME For union and intersection, I think we need to do
-           ;; one for the num, and the inverse for the possible
-           ;; infinity.
-           ;; E.g., for intersection, need to intersect the infs and
-           ;; union the underlying nums.
-           ;; But the idea being mainly if both are complemented.
-           ;; Otherwise I think it might be correct already.
-           (union* (a b)
-             (vector (min/boolean (aref a 0) (aref b 0))
-                     (min/boolean (aref a 1) (aref b 1))
-                     (min/boolean (aref a 2) (aref b 2))
-                     (max/boolean (aref a 3) (aref b 3))
-                     (max/boolean (aref a 4) (aref b 4))
-                     (max/boolean (aref a 5) (aref b 5))))
-           (intersection* (a b)
-             (vector (max/boolean (aref a 0) (aref b 0))
-                     (max/boolean (aref a 1) (aref b 1))
-                     (max/boolean (aref a 2) (aref b 2))
-                     (min/boolean (aref a 3) (aref b 3))
-                     (min/boolean (aref a 4) (aref b 4))
-                     (min/boolean (aref a 5) (aref b 5))))
-           (difference (a b)
-             (intersection* a (complement b)))
-           ;; FIXME Is this correct?
-           ;; For the scalar change, but also, and more importantly, for
-           ;; infinities.
-           (shell (a thickness)
-             (vector (sub-scalar (aref a 0) (/ thickness 2))
-                     (sub-scalar (aref a 1) (/ thickness 2))
-                     (sub-scalar (aref a 2) (/ thickness 2))
-                     (add-scalar (aref a 3) (/ thickness 2))
-                     (add-scalar (aref a 4) (/ thickness 2))
-                     (add-scalar (aref a 5) (/ thickness 2))))
-           (move (a offset)
-             (vector (add-scalar (aref a 0) (aref offset 0))
-                     (add-scalar (aref a 1) (aref offset 1))
-                     (add-scalar (aref a 2) (aref offset 2))
-                     (add-scalar (aref a 3) (aref offset 0))
-                     (add-scalar (aref a 4) (aref offset 1))
-                     (add-scalar (aref a 5) (aref offset 2))))
-           ;; FIXME The SDF scale operation multiplies the result of the
-           ;; SDF.
-           ;; Do I need to do that here?
-           ;;
-           ;; bauble.studio/help mentions that its scale distorts the
-           ;; smallest component of the vector.
-           ;; So maybe I should change it here too.
-           (scale (a factor)
-             (if (vectorp factor)
-                 (vector (mul-scalar (aref a 0) (aref factor 0))
-                         (mul-scalar (aref a 1) (aref factor 1))
-                         (mul-scalar (aref a 2) (aref factor 2))
-                         (mul-scalar (aref a 3) (aref factor 0))
-                         (mul-scalar (aref a 4) (aref factor 1))
-                         (mul-scalar (aref a 5) (aref factor 2)))
-                 (vector (mul-scalar (aref a 0) factor)
-                         (mul-scalar (aref a 1) factor)
-                         (mul-scalar (aref a 2) factor)
-                         (mul-scalar (aref a 3) factor)
-                         (mul-scalar (aref a 4) factor)
-                         (mul-scalar (aref a 5) factor))))
-           (min/rotate (initial-lower initial-upper number &rest numbers)
-             (let ((min (reduce #'min numbers :initial-value number)))
-               (if (or (listp initial-lower) (listp initial-upper))
-                   (list :-infinity min) min)))
-           (max/rotate (initial-lower initial-upper number &rest numbers)
-             (let ((max (reduce #'max numbers :initial-value number)))
-               (if (or (listp initial-lower) (listp initial-upper))
-                   (list :+infinity max) max)))
-           (rotate (a axis angle)
-             ;; Checking if the angle is a multiple of pi/2 is risky,
-             ;; and anyway the result will most likely be boxed at the
-             ;; end.
-             ;; But we are already checking for 0, maybe a threshold a
-             ;; few times the appropriate FLOAT-EPSILON would be
-             ;; sufficient.
-             ;;
-             ;; If we do that, then we could also store the rotation of
-             ;; an infinity or complemented bounding box, and if the
-             ;; final rotation (after several rotations) ends up being a
-             ;; multiple of pi/2 we could compute it.
-             (when (every #'zerop axis)
-               (error "Cannot rotate about the zero vector."))
-             (when (zerop angle)
-               (return-from rotate a))
-             (cond
-               ((some #'keywordp a)
-                (let ((x-axis-p (and (zerop (aref axis 1)) (zerop (aref axis 2))))
-                      (y-axis-p (and (zerop (aref axis 0)) (zerop (aref axis 2))))
-                      (z-axis-p (and (zerop (aref axis 0)) (zerop (aref axis 1)))))
-                  (cond
-                    (x-axis-p (vector (aref a 0) :-infinity :-infinity (aref a 3) :+infinity :+infinity))
-                    (y-axis-p (vector :-infinity (aref a 1) :-infinity :+infinity (aref a 4) :+infinity))
-                    (z-axis-p (vector :-infinity :-infinity (aref a 2) :+infinity :+infinity (aref a 5)))
-                    (t (vector :-infinity :-infinity :-infinity :+infinity :+infinity :+infinity)))))
-               (t
-                (let* ((l (map 'vector (lambda (x) (if (listp x) (second x) x)) (subseq a 0 3)))
-                       (u (map 'vector (lambda (x) (if (listp x) (second x) x)) (subseq a 3)))
-                       (p0 l)
-                       (p1 (vector (aref u 0) (aref l 1) (aref l 2)))
-                       (p2 (vector (aref l 0) (aref u 1) (aref l 2)))
-                       (p3 (vector (aref u 0) (aref u 1) (aref l 2)))
-                       (p4 (vector (aref l 0) (aref l 1) (aref u 2)))
-                       (p5 (vector (aref u 0) (aref l 1) (aref u 2)))
-                       (p6 (vector (aref l 0) (aref u 1) (aref u 2)))
-                       (p7 u))
-                  ;; Could optimize with X-AXIS-P, etc., but the bounding box
-                  ;; is evaluated much less often than the SDF, so it's not worth it.
-                  (protate-into p0 axis angle)
-                  (protate-into p1 axis angle)
-                  (protate-into p2 axis angle)
-                  (protate-into p3 axis angle)
-                  (protate-into p4 axis angle)
-                  (protate-into p5 axis angle)
-                  (protate-into p6 axis angle)
-                  (protate-into p7 axis angle)
-                  (vector (min/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                          (min/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                          (min/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
-                          (max/rotate (aref a 0) (aref a 3) (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0) (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                          (max/rotate (aref a 1) (aref a 4) (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1) (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                          (max/rotate (aref a 2) (aref a 5) (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2) (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2)))))))
-           (orient (a axis)
-             (when (every #'zerop axis)
-               (error "Cannot orient along the zero vector."))
-             (rotate a
-                     (multiple-value-bind (u v w)
-                         (cross/zp (aref axis 0) (aref axis 1) (aref axis 2))
-                       (make-array 3 :initial-contents (list u v w)))
-                     (angle-between/z (aref axis 0) (aref axis 1) (aref axis 2))))
-           (recur (operation)
-             (cond
-               ((vectorp operation)
-                operation)
-               (t
-                (ecase (first operation)
-                  (complement
-                   (assert (null (rest (rest operation))))
-                   (complement (recur (second operation))))
-                  (union
-                   (reduce #'union* (mapcar #'recur (rest operation))))
-                  (intersection
-                   (reduce #'intersection* (mapcar #'recur (rest operation))))
-                  (difference
-                   (reduce #'difference (mapcar #'recur (rest operation))))
-                  ;; FIXME This should actually change it sometimes.
-                  ;; E.g., sphere changes the radius.
-                  (offset
-                   (let ((offset (third operation)))
-                     (declare (ignore offset))
-                     (assert (null (rest (rest (rest operation)))))
-                     (recur (second operation))))
-                  (shell
-                   (let ((thickness (third operation)))
-                     (assert (not (null thickness)))
-                     (assert (null (rest (rest (rest operation)))))
-                     (shell (recur (second operation)) thickness)))
-                  (move
-                   (let ((offset (third operation)))
-                     (assert (not (null offset)))
-                     (assert (null (rest (rest (rest operation)))))
-                     (move (recur (second operation)) offset)))
-                  (scale
-                   (let ((factor (third operation)))
-                     (assert (not (null factor)))
-                     (assert (null (rest (rest (rest operation)))))
-                     (scale (recur (second operation)) factor)))
-                  (rotate
-                   (let ((axis (third operation))
-                         (angle (fourth operation)))
-                     (assert (not (null axis)))
-                     (assert (not (null angle)))
-                     (assert (null (rest (rest (rest (rest operation))))))
-                     (rotate (recur (second operation)) axis angle)))
-                  (orient
-                   (let ((axis (third operation)))
-                     (assert (not (null axis)))
-                     (assert (null (rest (rest (rest operation)))))
-                     (orient (recur (second operation)) axis))))))))
-    (let ((result (recur operation)))
-      (assert (= 6 (length result)))
-      (loop for number across result do
-        (etypecase number
-          ((or number (member :-infinity :+infinity)))
-          (list
-           (assert (typep (first number) '(member :-infinity :+infinity)))
-           (assert (null (rest (rest number)))))))
-      result)))
-
-;;; FIXME Test with scale 0, etc. and negative scale factors.
-#+(or)
-(progn
-  (evaluate-bounding-box `(intersection #(1 1 1 3 3 3) #(2 2 1 3 4 3)))
-  ;; If a -infinity is above or a +infinity below, then there is no
-  ;; remaining shape.
-  ;; If any infinity (that is valid) is present, then need to rely on -b.
-  (evaluate-bounding-box `(intersection #(1 :-infinity 1 3 3 3) #(2 2 1 3 :+infinity 3)))
-  (evaluate-bounding-box `(complement (union #(1 :-infinity 1 3 3 3) #(2 2 1 3 :+infinity 3))))
-  (evaluate-bounding-box `(union #(1 :-infinity 1 3 3 3) #(2 2 1 3 :+infinity 3)))
-  (evaluate-bounding-box `(complement #(0 0 0 1 1 1)))
-  (evaluate-bounding-box `(complement (intersection (complement #(2 2 2 3 3 3)) (complement #(0 0 0 1 1 1))))) ; GOOD, result should be a union
-  (evaluate-bounding-box `(complement (intersection (complement #(2 2 2 3 3 3)) #(0 0 0 1 1 1)))) ; GOOD
-  (evaluate-bounding-box `(intersection (complement #(2 2 2 3 3 3)) (complement #(0 0 0 1 1 1))))
-  (evaluate-bounding-box `(union #(2 2 2 3 3 3) #(0 0 0 1 1 1)))
-  (evaluate-bounding-box `(complement (union (complement #(2 2 2 3 3 3)) (complement #(0 0 0 1 1 1))))) ; GOOD, result should be empty
-  (evaluate-bounding-box `(union (complement #(2 2 2 3 3 3)) (complement #(0 0 0 1 1 1))))
-  (evaluate-bounding-box `(intersection #(2 2 2 3 3 3) #(0 0 0 1 1 1)))
-  (evaluate-bounding-box `(complement (complement #(0 0 0 1 1 1))))
-  (evaluate-bounding-box `(scale (move #(0 0 0 1 1 1) #(1 2 3)) #(2 2 2)))
-  ;; Rotations
-  (evaluate-bounding-box `(rotate #(0 0 0 1 1 1) #(0 0 1) ,pi))
-  (evaluate-bounding-box `(rotate #(0 :-infinity 0 1 :+infinity 1) #(3 0 0) 2.34))
-  (evaluate-bounding-box `(rotate #(-1 -1 -1 1 1 1) #(3 0 0) ,(/ pi 4)))
-  (evaluate-bounding-box `(complement (rotate (complement #(-1 -1 -1 1 1 1)) #(3 0 0) ,(/ pi 4))))
-
-  (evaluate-bounding-box `(orient #(0 0 0 1 1 1) #(0 0 1)))
-
-  (evaluate-bounding-box `(orient #(-1 -3 -6 1 3 6) #(1 0 0)))
-
-  (evaluate-bounding-box `(move #(-1 -1 -1 1 1 1) #(1 1 1)))
-
-  nil)
+;;; Identical to that in CESOGEN-CLI.
+(defun words (string)
+  "Split STRING into words."
+  (let ((index 0)
+        (length (length string))
+        (buffer (make-string-output-stream)))
+    (labels ((consume ()
+               (if (< index length)
+                   (prog1 (char string index)
+                     (incf index))
+                   nil))
+             (whitespacep (char)
+               (case char
+                 (#.(remove-duplicates
+                     '(#\Space #\Tab #\Return #\Linefeed #\Newline))
+                  t)
+                 (t nil)))
+             (word ()
+               (let ((word (get-output-stream-string buffer)))
+                 (if (plusp (length word))
+                     (list word)
+                     nil))))
+      (loop for char = (consume)
+            when (null char)
+              append (word)
+              and do (loop-finish)
+            if (whitespacep char)
+              append (word)
+            else
+              do (case char
+                   ((#\" #\')
+                    (loop with quote = char
+                          with start = (1- index)
+                          for char = (consume)
+                          when (null char)
+                            do (error "Unclosed ~A quote in string from ~S."
+                                      (ecase quote (#\" "double") (#\' "single"))
+                                      (subseq string start))
+                          until (eql char quote)
+                          do (when (eql char #\\)
+                               (setf char (consume))
+                               (when (null char)
+                                 (error "Trailing backslash in ~S."
+                                        (if (> (length string) 32)
+                                            (concatenate 'string (subseq string 0 32) "...")
+                                            string))))
+                             (write-char char buffer)))
+                   (t
+                    (when (eql char #\\)
+                      (setf char (consume))
+                      (when (null char)
+                        (error "Trailing backslash in ~S."
+                               (if (> (length string) 32)
+                                   (concatenate 'string (subseq string 0 32) "...")
+                                   string))))
+                    (write-char char buffer)))))))
 
 ;;; The DSL is something like:
 ;;;
-;;;   SDF(name, file or equation) [op arg ...]
-;;;   ...
-;;;   boolean op
+;;;   sdf [op arg ...] ... boolean-op
 ;;;
-;;; TODO Add aliases?
-;;; May as well use c(y), since need to escape asterisks anyway.
-;;;
-;;; Hmm, can just start with implicit intersection, since that's what I'm
-;;; doing for now.
-;;; I can do the tests for the article with just that.
-;;;
-;;; Hmm, I can tokenize it, I guess?
-;;;
-;;; TODO More error checking for arguments to operations, etc.
-;;; So that error messages are clearer.
-(defun generate-sdf (args &optional explicit-bbox)
-  (when (null args)
-    (error "No SDF provided."))
-  (let ((sdfs '())
+;;; SDFs are always to the left of operations, and other arguments are
+;;; to the right, so it is a mixfix language.
+(defun parse-sdf (input &optional explicit-bbox)
+  (let ((words (etypecase input
+                 (list input)
+                 (string (words input))))
+        (sdfs '())
         (sdfs-list '())
-        (bboxes '())
+        (bboxes (if (null explicit-bbox) '() (list explicit-bbox)))
         (*read-default-float-format* 'double-float))
-    (labels ((peek () (first args))
-             (consume () (pop args)))
-      (loop for arg = (consume) while arg do
-        (block nil
-          (let ((f (cdr (assoc arg *sdf-functions* :test #'equal))))
-            (when f
-              (push `(function ,f) sdfs)
-              (push arg sdfs-list)
-              (when (null explicit-bbox)
-                (cond ((equal arg "sphere") ; 1-sphere of 2-norm
-                       (push #(-1 -1 -1 1 1 1) bboxes))
-                      ((equal arg "cylinder")
-                       (push #(-1 -1 :-infinity 1 1 :+infinity) bboxes))
-                      ((equal arg "box") ; 1-sphere of infinity norm
-                       (push #(-1 -1 -1 1 1 1) bboxes))
-                      ;; Cannot guess.
-                      (t (push #(:-infinity :-infinity :-infinity
-                                 :+infinity :+infinity :+infinity)
-                               bboxes))))
-              (return)))
-          (let ((op (cdr (assoc arg *sdf-nilary-operations* :test #'equal))))
-            (when op
-              (when (null sdfs)
-                (error "No SDFs to apply ~S to." op))
-              (push (list op (pop sdfs)) sdfs)
-              (push (list op (pop sdfs-list)) sdfs-list)
-              (when (null explicit-bbox)
-                (push (list op (pop bboxes)) bboxes))
-              (return)))
-          (let ((op (cdr (assoc arg *sdf-unary-operations* :test #'equal))))
-            (when op
-              (when (null sdfs)
-                (error "No SDFs to apply ~S to." op))
-              ;; TODO Better way to detect argument type, for example by
-              ;; knowing how many arguments the operation takes.
-              ;; This here prevents good error messages.
-              ;; For example 1+x which looks like it would be a number
-              ;; is detected as not, then the error message is just
-              ;; invalid number of arguments.
-              (multiple-value-bind (args raw-args)
-                  (loop for raw-arg = (peek)
-                        collect (handler-case (parse-operation-arguments raw-arg)
-                                  (error ()
-                                    (loop-finish)))
-                          into args
-                        collect raw-arg into raw-args
-                        do (consume)
-                        finally (return (values args raw-args)))
-                (push (list* op (pop sdfs) args) sdfs)
-                (push (list* op (pop sdfs-list) raw-args) sdfs-list)
-                (when (null explicit-bbox)
-                  (push (list* op (pop bboxes) args) bboxes)))
-              (return)))
-          (let ((op (cdr (assoc arg *sdf-binary-operations* :test #'equal))))
-            (when op
-              (when (null sdfs)
-                (error "No SDFs to apply ~S to." op))
-              (when (null (rest sdfs))
-                (error "Only one SDF to apply ~S to." op))
-              (let ((op (intern (string-upcase arg) '#:cesogen/all)))
-                (push (let ((b (pop sdfs))
-                            (a (pop sdfs)))
-                        (list op a b))
-                      sdfs)
-                (push (let ((b (pop sdfs-list))
-                            (a (pop sdfs-list)))
-                        (list op a b))
-                      sdfs-list)
-                (when (null explicit-bbox)
-                  (push (let ((b (pop bboxes))
-                              (a (pop bboxes)))
-                          (list op a b))
-                        bboxes)))
-              (return)))
-          (when (equal arg "equation")
-            (let ((arg (consume)))
-              (when (null arg)
-                (error "Equation operation is missing its argument."))
-              (push (equation arg) sdfs)
-              (push arg sdfs-list)
-              ;; Do not bother trying to detect the bounding box of an
-              ;; arbitrary equation.
-              (push #(:-infinity :-infinity :-infinity
-                      :+infinity :+infinity :+infinity)
-                    bboxes))
-            (return))
-          (when (equal arg "file")
-            (let ((arg (consume)))
-              (when (null arg)
-                (error "File operation is missing its argument."))
-              (let ((type (pathname-type arg)))
-                (cond ((null type)
-                       (error "Format of mesh ~S is undetermined." arg))
-                      ((let ((ext (string-downcase (pathname-type arg))))
-                         (not (or (equal ext "obj")
-                                  (equal ext "off")
-                                  (equal ext "ply")
-                                  (equal ext "stl"))))
-                       (error "Format of mesh ~S is unsupported." arg))))
-              (let ((mesh (serdes:deserialize (pathname arg))))
-                (push (proximity:distance-function mesh) sdfs)
-                (push arg sdfs-list)
-                (when (null explicit-bbox)
-                  (push (mesh:bounds mesh) bboxes))))
-            (return))
-          (error "Argument ~S is indeterminate." arg)))
+    ;; Case: (parse-sdf "")
+    (when (endp words)
+      (error "No SDF provided."))
+    (labels ((peek () (first words))
+             (consume () (pop words)))
+      (loop for word = (consume) until (null word) do
+        (let ((entry (assoc word *sdf-operations* :test #'equal)))
+          (when (null entry)
+            (error "~S is not an operation." word))
+          (destructuring-bind (operation n-left right-types &optional bbox)
+              (rest entry)
+            (multiple-value-bind (word-args op-args)
+                ;; Failing cases:
+                ;;
+                ;;   (parse-sdf "box move")
+                ;;   (parse-sdf "box move box")
+                ;;   (parse-sdf "box move 1")
+                ;;   (parse-sdf "box move 1,2,3,4")
+                ;;   (parse-sdf "box move ,,")
+                ;;   (parse-sdf "box move a,b,c")
+                ;;   (parse-sdf "box scale box")
+                ;;   (parse-sdf '("equation" ""))
+                ;;   (parse-sdf '("file" ""))
+                ;;
+                ;; The error messages could be improved; in particular,
+                ;; it is unclear which argument is referred to, especially
+                ;; when the offending word is the name of an operation.
+                ;; For example, they could mention the surrounding operation,
+                ;; and even print a usage message, like "SDF move D",
+                ;; which would require annotating the parameter names in
+                ;; *SDF-OPERATIONS*.
+                (loop for right-type in right-types
+                      for word-arg = (consume)
+                      do (when (null word-arg)
+                           (error "Operation ~S takes ~D right argument~:*~P."
+                                  word (length right-types)))
+                      collect word-arg into word-args
+                      collect (parse-operation-argument word-arg right-type) into op-args
+                      finally (return (values word-args op-args)))
+              (cond
+                ;; Cases:
+                ;;
+                ;;   (parse-sdf "equation x+y+z")
+                ;;   (parse-sdf "equation x+y+z move 1,0,0")
+                ;;
+                ;; Maybe EQUATION and FILE should be first-class operations, i.e.,
+                ;; with macros, and then we can consolidate these cases with the last.
+                ((equal word "equation")
+                 (assert (zerop n-left))
+                 (let ((equation (first op-args)))
+                   (push `((,(equation equation))) sdfs)
+                   (push equation sdfs-list))
+                 (when (null explicit-bbox)
+                   ;; Do not bother trying to compute it.
+                   (push (bounds (-inf) (-inf) (-inf) (+inf) (+inf) (+inf)) bboxes)))
+                ;; Passing cases:
+                ;;
+                ;;   (parse-sdf "file /tmp/example.ply")
+                ;;   (parse-sdf "file /tmp/example.ply move 1,0,0")
+                ;;
+                ;; Failing cases:
+                ;;
+                ;;   (parse-sdf "file /tmp/example")
+                ;;   (parse-sdf "file /tmp/example.unknown")
+                ((equal word "file")
+                 (assert (zerop n-left))
+                 (let* ((file (first op-args))
+                        (type (pathname-type file)))
+                   (cond ((null type)
+                          (error "Format of mesh ~S is undetermined." file))
+                         ((let ((ext (string-downcase (pathname-type file))))
+                            (not (or (equal ext "obj")
+                                     (equal ext "off")
+                                     (equal ext "ply")
+                                     (equal ext "stl"))))
+                          (error "Format of mesh ~S is unsupported." file)))
+                   (let ((mesh (serdes:deserialize
+                                (pathname-utils:parse-native-namestring file))))
+                     (push `((,(proximity:distance-function mesh))) sdfs)
+                     (push file sdfs-list)
+                     (when (null explicit-bbox)
+                       (push (apply #'bounds (coerce (mesh:bounds mesh) 'list))
+                             bboxes)))))
+                ;; Cases:
+                ;;
+                ;;   (parse-sdf "box")
+                ;;   (parse-sdf "box complement")
+                ;;   (parse-sdf "box move 1,0,0")
+                ;;   (parse-sdf "sphere cylinder intersection")
+                ;;   (parse-sdf "complement")
+                (t
+                 (assert (not (null operation)))
+                 (cond
+                   ((and (zerop n-left) (endp right-types))
+                    (push `(,operation) sdfs)
+                    (push `(,operation) sdfs-list)
+                    (when (null explicit-bbox)
+                      (push (if (not (null bbox)) bbox
+                                (bounds (-inf) (-inf) (-inf) (+inf) (+inf) (+inf)))
+                            bboxes)))
+                   (t
+                    (loop with popped-sdfs = '()
+                          with popped-sdfs-list = '()
+                          with popped-bboxes = '()
+                          repeat n-left
+                          do (when (endp sdfs)
+                               (error "Operation ~S takes ~D left SDFs." word n-left))
+                             (push (pop sdfs) popped-sdfs)
+                             (push (pop sdfs-list) popped-sdfs-list)
+                             (when (null explicit-bbox)
+                               (push (pop bboxes) popped-bboxes))
+                          finally (push `(,operation ,@popped-sdfs ,@op-args) sdfs)
+                                  (push `(,operation ,@popped-sdfs-list ,@word-args) sdfs-list)
+                                  (when (null explicit-bbox)
+                                    (push (apply bbox (append popped-bboxes op-args)) bboxes)))))))))))
+      ;; Case: (parse-sdf "box box")
       (unless (endp (rest sdfs))
         (error "Stack left with ~D SDFs." (length sdfs)))
-      (values (eval `(make-sdf ,(first sdfs)))
-              (if (null explicit-bbox)
-                  (evaluate-bounding-box (first bboxes))
-                  explicit-bbox)
-              (first sdfs-list)))))
-
-;;; FIXME Name it compile-sdf I guess.
-;;; FIXME Should generate-sdf really return the boxes?
-;;; Where better can the parsing go?
+      (values (first sdfs) (first bboxes) (first sdfs-list)))))
 
 #+(or)
 (progn
-  (make-sdf (intersection #'gyroid #'box))
-  (disassemble (make-sdf #'gyroid))
-  (disassemble (lambda (p)
-                 (declare (optimize speed) ((simple-array double-float (3)) p))
-                 (gyroid p)))
-  (disassemble (make-sdf #'box))
-  (disassemble (make-sdf (intersection #'gyroid #'box)))
-  (disassemble (generate-sdf '("gyroid" "box")))
-  (generate-sdf '("box"))
-  (disassemble (generate-sdf '("box" "gyroid")))
-  (generate-sdf '("d" "box" "move" "1,2,3" "intersection"))
-  (generate-sdf '("/home/paul/polymtl/scratch/cesogen/bunny.stl"))
-  ;; FIXME fails
-  (generate-sdf '("d" "gyroid" "move" "1,1,1" "intersection" "rotate" "1,0,0" "1.2")))
+  (generate-sdf "box")
+  (parse-sdf "box sphere intersection")
+  (parse-sdf "box move 1,0,0")
+
+  (parse-sdf "file /home/paul/.cache/cesogen/bunny.off")
+  (parse-sdf "tpms.d tpms.gyroid move 1,1,1 intersection rotate 1,0,0 1.2")
+
+  nil)
 
 ;;; the problem is we have extended it by one, no?
 ;;; but wait, I put random values there anyway...

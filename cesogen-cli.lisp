@@ -108,8 +108,8 @@
                                  (uiop:print-condition-backtrace e))
                                 (t (format *error-output* "cesogen: ~A~%" e)))
                           (clingon:exit +exit-failure+))))
-    (multiple-value-bind (sdf box list)
-        (generate-sdf (clingon:command-arguments cmd) (parse-bounds cmd))
+    (multiple-value-bind (sdf-form box list)
+        (parse-sdf (clingon:command-arguments cmd) (parse-bounds cmd))
       (when (clingon:getopt cmd :verbose)
         (format *error-output* "cesogen: ")
         (labels ((recur (operation depth)
@@ -123,6 +123,20 @@
                          (t
                           (format *error-output* "~(~,,v@A~)~%" (* 2 depth) operation)))))
           (recur list 0)))
+      (unless (vectorp box)
+        (labels ((unbound (bound)
+                   (let ((value (cesogen/fields::bound-value bound)))
+                     (cond ((cesogen/fields::+infinityp value) :+infinity)
+                           ((cesogen/fields::-infinityp value) :-infinity)
+                           (t value))))
+                 (bounds-vector (bounds)
+                   (vector (unbound (cesogen/fields::bounds-lx bounds))
+                           (unbound (cesogen/fields::bounds-ly bounds))
+                           (unbound (cesogen/fields::bounds-lz bounds))
+                           (unbound (cesogen/fields::bounds-ux bounds))
+                           (unbound (cesogen/fields::bounds-uy bounds))
+                           (unbound (cesogen/fields::bounds-uz bounds)))))
+          (setf box (bounds-vector box))))
       (let ((*read-default-float-format* 'double-float)
             (lower (subseq box 0 3))
             (upper (subseq box 3)))
@@ -158,9 +172,15 @@
             (format *error-output* "cesogen: grid dimensions: ~{~A~^ ~}~%"
                     (coerce (dimensions grid) 'list)))
           (serialize (float-features:with-float-traps-masked (:overflow :invalid)
-                       (contour grid sdf :method (intern (string-upcase
-                                                          (clingon:getopt cmd :method))
-                                                         '#:keyword)))
+                       (contour grid
+                                ;; SDF form can be an escaped function, so
+                                ;; put the explicit (empty) local operations.
+                                (eval `(cesogen/fields::sdf-lambda* (point) ()
+                                         (declare #+sbcl (sb-ext:muffle-conditions sb-ext:compiler-note))
+                                         ,sdf-form))
+                                :method (intern (string-upcase
+                                                 (clingon:getopt cmd :method))
+                                                '#:keyword)))
                      (pathname (clingon:getopt cmd :output-file))))))))
 
 (defun top-level/command ()
