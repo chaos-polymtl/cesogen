@@ -5,9 +5,78 @@
 
 * TODO For SDF DSL
 ** Next
-- Rename to :COPY-POINT-P.
+plan:
+- finish the expansion optimization of cesogen/fields. need to get cesogen to compile properly again.
+  (quickly inspect how I would do gyroid? just inline?).
+  then put git, readme, paper, etc.
+  !!!! Make plan of what i need tod o and make small progress on it.
+- todo: chcek the scratch pad for more tasks. and my loose leaf papers, and consolidate.
+
+- just did:
+  - clean up sdf-lambda
+- todo:
+  - make compile again: need to update generate-sdf with the new syntax (and also change the syntax everywhere else)
+  - the big comment in the function about "this is tricky"
+
+todo:
+- Fix the bugs (and while doing so, some of the below...)
+  - bounding box rotation: I think for x-axis-p with keyword,
+    I need to be careful with the rotation, it might have to change sign.
+  - rotation, etc., for point.
+  - rotation/orient copy-point-p detection being inverted, e.g., 0 0 -1 vs 0 0 1
+  - check the comment about caching intermediate values.
+    is it even correct for the point to be modified in reverse order??
+    I think it modifies from out to in, but is that even correct?
+    basically:
+    (scale (move f)) does move first or scale first??
+    and in the dsl that might be different.
+    WATCH OUT.
+
+- URGENT stuff after the bug fixing, need to do simulations, etc.
+- test side effects in macrops
 - Check phone notes for more comments.
-- Actually need to move the bindings of escaped forms to inner bindings,
+
+- clean up the main fun; uhh, the operation vs args naming is absolutely terrible lol (but this is probably doable on a relaxed day)
+  and the build-replaced-form is also terrible.
+  maybe order properly the collect cond in the two passes.
+  clean up the comments.
+  make sure compiles
+
+- Clean up the random code below everywhere (and the bugs)
+  And take snippets from there and add to the code supports to be able to debug and test more easily.
+  Take from the random ones I have left, and try to annotate the macro everywhere.
+  Yeah, just move the correct cases to the various locations so I know what the code is meant for everywhere
+  and I can evaluate it to test.
+  (normally these would go in tests, but I think it's nice to have right beside the code.
+  tests could be more exhaustive, but here we can see what it's meant to be and also test immediately.)
+ 
+- Fixup the comments.
+ 
+- Check local-operations syntax?
+  Just have sphere which takes args, possibly.
+- Doc that bindings are currently wrong order.
+- Document the DSL grammar (before I forget it...).
+- doc :check-arguments protocol somewhere?
+
+Future:
+
+- tests: the forms are now quite standard, without with-point and
+  point gensyms, so could literally EQUALP on them.
+
+- future: &aux (but need parsing lambda list...).
+  this is reasonably important, to be able to escape ops based on lambda
+  args.
+  but I don't use them yet, so it's not that urgent.
+ 
+- much more future: macro replacement define-op and also local forms.
+  this is much less critical than &aux, because new operations can always be defined via defmacro.
+ 
+- Make one massive form which tests all the parts of the macro.
+ 
+- Drop sphere*, no?
+
+- (value evaluation order)
+  Actually need to move the bindings of escaped forms to inner bindings,
   because otherwise they evaluate in the wrong order.
   (Not really urgent lol.)
   This is required only for escaped forms, because other forms are vars and thus constant.
@@ -21,23 +90,41 @@
   inner bindings, I think it cannot optimize (test that!).
 
   This means a code walker is truly useless.
+ 
+- extend with-operation-args for arbitrary forms for move and scale, so the
+  optimizing operations don't need to manually constantp/eval.
+ 
+- Bug with:
+  #+begin_src lisp
+  (let ((f 'sphere)) (sdf-lambda (p) (complement ((f)))))
+  #+end_src
+  Need to properly escape the f.
 
-- How can I pass local variable function. Actually,
-  just realized that #' and ' are limited because they cannot pass extra args.
-  So they are "useless".
-  The best would be to have (sphere [x]) and
-  (funcall #'foo/'foo [x]),
-  with possibly a better name.
-  Too bad, I liked the simple syntax.
+** TODO Type-check operation forms in macro implementation by calling :check-arguments
+Right now, passing like (move f #(0 0 0)) should signal an error, but it
+doesn't.
+And checking for cons doesn't work, because (move (() (+ 1)) #(0 0 0))
+will be a cons, but still invalid.
+It isn't possible to unquote the arguments directly in the macros
+because they would need access to the lambda-list, etc., and I
+specifically wanted few parameters.
+Perhaps this could be revisited when I have DEFINE-OP.
 
+For now, I could do something like (move :check-arguments :operation
+:argument), at expansion time.
 
-- Fixup the comments.
-- Clean up the random code below everywhere (and the bugs)
-- Check local-operations syntax?
-- Drop sphere*, no?
-  Just have sphere which takes args, possibly.
+Maybe instead of :CHECK-ARGUMENTS, the operations should receive
+arguments like (:OPERATION ...) and (:VALUE ...) so that the macro
+can do all the checking.
 
-- Make one massive form which tests all the parts of the macro.
+Wait, none of this works, because if a HOO form has no operations when
+it should, it's detected as a function, but we cannot query the function
+with :CHECK-ARGUMENTS.
+
+Can assert consp in the macro, but then the errors get called only
+from calling the produced lambda.
+
+Keep cogitating, but debug the actual bugs first, now...
 ** TODO Is :mutating-p the best I can come up with...?
 I guess it doesn't matter if the DSL macro implementation is weird, as
 long as the macro impls can be decent.
