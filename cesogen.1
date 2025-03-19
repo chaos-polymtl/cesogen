@@ -1,14 +1,15 @@
 .\" SPDX-FileCopyrightText: Copyright (c) 2024-2025 Paul A. Patience <paul@apatience.com>
 .\" SPDX-License-Identifier: MIT
-.Dd March 5, 2025
+.Dd March 19, 2025
 .Dt CESOGEN 1
 .Os
 .Sh NAME
 .Nm cesogen
-.Nd manipulate signed distance functions
+.Nd cellular solid generator
 .Sh SYNOPSIS
 .Nm cesogen
 .Op Fl v
+.Op Fl b Ar bounds
 .Op Fl o Ar file
 .Op Fl s Ar spacing
 .Op Fl \-backtrace
@@ -25,108 +26,39 @@
 .Oc Ns *
 .Op Ar binop
 .Oc Ns *
-.EQ
-delim $$
-.EN
 .Sh DESCRIPTION
 The
 .Nm
-utility is signed distance function (SDF) processor and cellular solid
-generator.
+utility is a mesh generator for cellular solids and general signed
+distance functions (SDFs).
+It knows the SDFs of various primitive shapes and also triply periodic,
+minimal surface (TPMS)–like surfaces (TPMS-likes) — a kind of cellular
+solid — which it can combine via SDF operations like the standard
+mathematical transformations and boolean operators to finally generate a
+triangle mesh via the marching cubes algorithm.
 .Pp
-It reformats the PRM
-.Ar file Ns s,
-or standard input if none,
-according to formatting rules presented below,
-and prints the results to standard output.
-A
-.Ar file
-named
-.Sq -
-.Pq hyphen
-or
-.Pa /dev/stdin
-means to read from standard input.
-The input need not be syntactically well-formed PRM data.
-.Pp
-The formatting rules are the following:
-.Bl -bullet
-.It
-Leading and trailing spaces and tabs are trimmed from every line,
-and the lines are indented properly, with spaces (not tabs).
-Continued
-.Ic subsection
-lines are indented twice beyond the indentation of the logical line;
-other continued lines only once beyond.
-.Pp
-The number of spaces per indentation level depends on the value of the
-.Fl s
-option.
-The default is 2.
-.It
-Newlines are collapsed to one newline,
-and when outside of a subsection,
-one newline is inserted,
-if not already present,
-between subsections and groups of
-.Ic include ,
-.Ic set
-and unknown directives.
-(An additional newline is inserted for empty continuation lines.)
-.It
-Spaces and tabs are collapsed to one space except in comments,
-in the values of
-.Ic set
-directives,
-in the arguments of
-.Ic include
-directives,
-and in unknown or malformed directives.
-In particular,
-this normalization is applied to
-the keys of
-.Ic set
-directives,
-the names of subsections,
-the whitespace between a
-.Ic set ,
-.Ic include ,
-.Ic subsection
-or
-.Ic end
-directive and its argument
-.Pq even though Ic end No takes none ,
-and also before inline comments.
-.It
-Directive names are converted to lowercase.
-.It
-The equals signs of consecutive (and not separated by blank lines)
-.Ic set
-directives are aligned
-(except when the equals sign is part of a continued line).
-Also, the inline comments of consecutive
-.Ic set
-directives with inline comments are aligned,
-but only if the whole line would fit within 100 columns.
-.It
-Continuation lines are joined only when they split the first word of a
-non–continuation line
-(usually the directive name).
-For example,
-.Bd -literal -offset indent
-sub\e
-section a
-  ...
-end
-.Ed
-.Pp
-becomes
-.Bd -literal -offset indent
-subsection a
-  ...
-end
-.Ed
-.El
+The non-option arguments consist of a partially stack-oriented,
+domain-specific language for combining SDFs.
+It consists of two kinds of words, which can be single or compound:
+SDF specifiers and SDF operations.
+The SDF specifiers
+.Pq Ar sdf
+represent unmodified SDFs;
+whenever they appear, the corresponding SDF is pushed onto a stack.
+The SDF operations are mixfix operations that take a certain number
+of SDFs on the left, which are popped from the stack, and any remaining
+arguments on the right, and produce an SDF which is pushed onto the
+stack.
+The operations are termed SDF-nullary, SDF-unary
+.Pq Ar unop
+and SDF-binary
+.Pq Ar binop
+according to the number of SDFs they take on the left, i.e., 0, 1 or 2,
+respectively.
+Since SDF-nullary operations look a lot like SDF specifiers,
+they are described alongside them,
+and SDF operations are assumed to consist only of SDF-unary and
+SDF-binary operations.
 .Pp
 The options are as follows:
 .Bl -tag -width Ds
@@ -134,12 +66,25 @@ The options are as follows:
 Print backtrace on error.
 .It Fl \-help
 Print help message and exit.
+.It Fl b Ar lx Ns , Ns Ar ly Ns , Ns Ar lz Ns , Ns Ar ux Ns , Ns Ar uy Ns , Ns Ar uz
+Use a contouring grid with the specified bounds instead of the default,
+where
+.Pq Ar lx Ns , Ns Ar ly Ns , Ns Ar lz
+and
+.Pq Ar ux Ns , Ns Ar uy Ns , Ns Ar uz
+are the lower and upper corners of the corresponding bounding box,
+respectively.
+.Pp
+The default bounds are estimated from the SDFs and SDF operations
+provided and may be wrong.
+Estimated lower and upper bounds equal to negative and positive
+infinity, respectively, are clamped to -1 and 1, respectively.
 .It Fl o Ar file
 Write to
 .Ar file
 instead of
 .Pa out.ply .
-The file format is determined from the output file's extension.
+The file format is determined from the file extension.
 The following extensions are recognized:
 .Pp
 .Bl -tag -width Ds -compact
@@ -156,12 +101,21 @@ STL format, binary.
 .El
 .Pp
 The extensions are matched case insensitively.
-.It Fl s Ar spacing
-Use a contouring grid with the specified
-.Ar spacing ,
-instead of the default,
-which is...
-Negative numbers are interpreted as 0.
+.It Fl s Ar s Ns | Ns Ar sx Ns , Ns Ar sy Ns , Ns Ar sz
+Use a contouring grid with the specified spacing instead of the default,
+where
+.Ar s
+applies to all dimensions and
+.Ar sx ,
+.Ar sy
+and
+.Ar sz
+apply to the dimensions individually.
+.Pp
+The default spacing usually results in a coarse mesh suitable for
+preliminary inspection,
+and is computed from a grid size which is itself computed from the
+bounds' shortest dimension.
 .It Fl v
 Print diagnostic messages.
 .It Cm @ Ns Ar file
@@ -179,89 +133,94 @@ Write
 for an argument starting with a literal
 .Ql @ .
 .El
-.Sh SDF NAMES
-SDFs as specified via
-.Ar sdf
-may refer to, in order of priority,
-built-in SDFs, mesh filenames and finally infix equations.
+.Sh SDF SPECIFIERS
+The built-in, primitive SDFs are the following:
 .Pp
-The built-in, basic SDFs are the following:
-.Pp
-.Bl -tag -width "complementary-i2-y**" -compact
+.Bl -tag -width "tpms.c-i2ystarstar" -compact
 .It Ic sphere
 Unit sphere.
 .It Ic cylinder
-Unit cylinder.
+Unit cylinder (infinitely long).
 .It Ic box
 Unit box (half-width of 1).
 .El
 .Pp
-The basic SDFs are all centered at the origin, and if applicable,
-oriented along the $z$ axis.
+The primitive SDFs are centered at the origin, and if applicable,
+oriented along the
+.Ms z
+axis.
 .Pp
-The built-in, triply periodic minimal surface (TPMS)\(enlike SDFs
-are the following:
+The built-in TPMS-likes are the following:
 .Pp
-.Bl -tag -width "complementary-i2-y**" -compact
-.It Ic gyroid
+.Bl -tag -width "tpms.c-i2ystarstar" -compact
+.It Ic tpms.gyroid
 Schoen's G surface.
-.It Ic d-surface
+.It Ic tpms.d
 Schwarz's D (diamond) surface.
-.It Ic p-surface
+.It Ic tpms.p
 Schwarz's P (primitive) surface.
-.It Ic iwp-surface
+.It Ic tpms.iwp
 Schoen's I-WP surface.
-.It Ic neovius
+.It Ic tpms.neovius
 Neovius's surface.
-.It Ic complementary-y
+.It Ic tpms.c-y
 Ficher-Koch C(Y) surface.
-.It Ic lidinoid
+.It Ic tpms.lidinoid
 Lidinoid surface.
-.It Ic octo-surface
+.It Ic tpms.octo
 Schoen's O,C-TO surface.
-.It Ic frd-surface
+.It Ic tpms.frd
 Schoen's F-RD surface.
-.It Ic s-surface
+.It Ic tpms.s
 Fischer-Koch S surface.
-.It Ic p+cp-surface
-P\(plC(P) surface.
-.It Ic split-p
+.It Ic tpms.p-plus-c-p
+P+C(P) surface.
+.It Ic tpms.split-p
 Split P surface.
-.It Ic f-surface
+.It Ic tpms.f
 F surface.
-.It Ic complementary-d
+.It Ic tpms.c-d
 Schoen's C(D) surface.
-.It Ic gp-surface
+.It Ic tpms.gprime
 G′ surface.
-.It Ic gp2-surface
-$roman G′ sub 2$ surface.
-.It Ic dp-surface
+.It Ic tpms.gprime2
+G′₂ surface.
+.It Ic tpms.dprime
 D′ surface.
-.It Ic k-surface
+.It Ic tpms.k
 Karcher's K surface.
-.It Ic complementary-s
+.It Ic tpms.c-s
 C(S) surface.
 (Not Ficher-Koch C(S).)
-.It Ic y-surface
+.It Ic tpms.y
 Fischer-Koch Y surface.
-.It Ic pmy-surface
-\(+-Y surface.
-.It Ic complementary-pmy
-C(\(+-Y) surface.
-.It Ic complementary-i2-y**
+.It Ic tpms.pmy
+±Y surface.
+.It Ic tpms.c-pmy
+C(±Y) surface.
+.It Ic tpms.c-i2ystarstar
 C(I2-Y**) surface.
-.It Ic w-surface
+.It Ic tpms.w
 W surface.
-.It Ic q*-surface
+.It Ic tpms.qstar
 Q* surface.
+.It Ic tpms.c-g
+C(G) surface.
+.It Ic tpms.slotted-p
+Slotted P surface.
 .El
 .Pp
-The TPMS-like SDFs' unit cells are of size 1\(mu1\(mu1.
+The TPMS-likes are infinitely periodic along all three dimensions and
+their unit cells are of size 1×1×1.
 .Pp
-If
-.Ar sdf
-is a filename with a recognized extension,
-it is read as a mesh and its SDF is extracted.
+The SDF-nullary operations are the following:
+.Pp
+.Bl -tag -width Ds
+.It Ic file Ar file
+Read
+.Ar file
+as a mesh and compute its SDF.
+The file format is determined from the file extension.
 The following extensions are recognized:
 .Pp
 .Bl -tag -width Ds -compact
@@ -275,16 +234,18 @@ PLY format, text or binary.
 STL format, text or binary.
 .El
 .Pp
-If
-.Ar sdf
-is neither a built-in SDF nor an appropriate filename,
-it is interpreted as an infix equation.
+The extensions are matched case insensitively.
+.It Ic equation Ar string
+Parse
+.Ar string
+as an infix expression representing the implicit equation of an SDF with
+a right-hand side of 0.
 The implicit variables
-.Cm x Ns , Cm y Ns ,
+.Cm x ,
+.Cm y ,
 and
 .Cm z
 are the point coordinates.
-.Pp
 The supported operators are the following:
 .Pp
 .Bl -tag -width "()" -compact
@@ -304,7 +265,7 @@ Grouping.
 .Pp
 The supported functions are the following:
 .Pp
-.Bl -tag -width "sin, sinh, asin, asinh" -compact
+.Bl -tag -width "asinh, acosh, atanh" -compact
 .It Cm abs
 Absolute value.
 .It Cm exp
@@ -313,12 +274,14 @@ Exponential.
 Natural, base-2 and base-10 logarithms.
 .It Cm sqrt Ns , Cm cbrt
 Square and cube roots.
-.It Cm sin Ns , Cm sinh Ns , Cm asin Ns , Cm asinh
-Sine and inverse and hyperbolic variants.
-.It Cm cos Ns , Cm cosh Ns , Cm acos Ns , Cm acosh
-Cosine and inverse and hyperbolic variants.
-.It Cm tan Ns , Cm tanh Ns , Cm atan Ns , Cm atanh
-Tangent and inverse and hyperbolic variants.
+.It Cm sin Ns , Cm cos Ns , Cm tan
+Trigonometric functions.
+.It Cm asin Ns , Cm acos Ns , Cm atan
+Inverse trigonometric functions.
+.It Cm sinh Ns , Cm cosh Ns , Cm tanh
+Hyperbolic functions.
+.It Cm asinh Ns , Cm acosh Ns , Cm atanh
+Inverse hyperbolic functions.
 .El
 .Pp
 The supported constants are the following:
@@ -327,18 +290,12 @@ The supported constants are the following:
 .It Cm pi
 Half-circle constant.
 .El
+.El
+.Pp
 .Sh SDF OPERATIONS
-The SDF operations are termed unary
-.Pq Ar unop
-or binary
-.Pq Ar binop
-based on how many SDFs
-they act on.
-They apply to the immediately preceding SDFs.
+The SDF-unary operations are the following:
 .Pp
-The unary operations are the following:
-.Pp
-.Bl -tag -width "scale k | kx,ky,kz" -compact
+.Bl -tag -width "rotate vx,vy,vz angle" -compact
 .It Ic complement
 Boolean complement.
 .It Ic offset Ar d
@@ -347,30 +304,28 @@ Morphologically dilate by
 .It Ic shell Ar d
 Take the shell of thickness
 .Ar d .
-.It Ic move Ar dx Ns Cm , Ns Ar dy Ns Cm , Ns Ar dz
-Translate by
-.Ar offsets
-(three components).
-.It Ic scale Ar k | Ar kx Ns , Ns Ar ky Ns , Ns Ar kz
-Scale by factors (one or three components).
-.It Ic rotate Ar axis angle
-Rotate about
-.Ar axis
-(three components)
+.It Ic move Ar dx Ns , Ns Ar dy Ns , Ns Ar dz
+Translate by vector
+.Pq Ar dx Ns , Ns Ar dy Ns , Ns Ar dz .
+.It Ic scale Ar k
+Scale isotropically by factor
+.Ar k .
+.It Ic scale Ar kx Ns , Ns Ar ky Ns , Ns Ar kz
+Scale anisotropically by factors
+.Ar kx Ns , Ns Ar ky Ns , Ns Ar kz .
+.It Ic rotate Ar vx Ns , Ns Ar vy Ns , Ns Ar vz angle
+Rotate about axis
+.Pq Ar vx Ns , Ns Ar vy Ns , Ns Ar vz
 by
-.Ar angle
-(one component).
-.It Ic orient Ar axis
-Orient along
-.Ar axis
-(three components).
+.Ar angle.
+.It Ic orient Ar vx Ns , Ns Ar vy Ns , Ns Ar vz
+Orient along axis
+.Pq Ar vx Ns , Ns Ar vy Ns , Ns Ar vz .
 .El
 .Pp
-Vector components are separated by commas.
+The SDF-binary operations are the following:
 .Pp
-The binary operations are the following:
-.Pp
-.Bl -tag -width "rotate angle axis" -compact
+.Bl -tag -width "rotate vx,vy,vz angle" -compact
 .It Ic union
 Boolean union.
 .It Ic intersection
@@ -379,108 +334,30 @@ Boolean intersection.
 Boolean difference.
 .El
 .Pp
-The binary operations are all approximate.
-.Pp
-.Nm
-applies an implicit $n$-ary intersection at the end.
+The SDF-binary operations are all approximate, indeed so are some
+SDF-unary operations, depending on their arguments.
 .Sh EXIT STATUS
 .Ex -std
 .Sh EXAMPLES
-With a config file with
-.Cm @ Ns Ar file .
 .Pp
-Print a formatted version of the
-.Pa config.prm
-file to standard output,
-using 2-space indents:
+Generate a cubic gyroid,
+writing to
+.Pa out.ply :
 .Pp
-.Dl $ cesogen config.prm
+.Dl $ cesogen tpms.gyroid
 .Pp
-Same, but with 4-space indents:
+Generate a spherical gyroid:
 .Pp
-.Dl $ cesogen -s 4 config.prm
+.Dl $ cesogen tpms.gyroid sphere intersection
 .Pp
-In-place modify the configuration file:
+Generate an hourglass:
 .Pp
-.Dl $ cesogen -i config.prm
-.Pp
-In-place modify the configuration file,
-creating a backup copy named
-.Pa config.prm.bak :
-.Pp
-.Dl $ cesogen -i.bak config.prm
+.Bd -literal -offset indent
+$ cesogen cylinder scale 1/2 orient 1,0,0 move 0,-1,0 complement \\
+          cylinder scale 1/2 orient 1,0,0 move 0,1,0 complement \\
+          intersection
+.Ed
 .Sh SEE ALSO
-.Lk https://www.dealii.org/current/doxygen/deal.II/classParameterHandler.html "PRM specification"
-.Pp
-TPMS list.
-.Pp
-What else?
-.Sh HISTORY
-The
-.Nm
-utility was written in reponse to a request from the Lethe CFD project
-.Pq Lk https://github.com/lethe-cfd/lethe
-for a way to automatically format PRM files.
+.Lk https://github.com/jwf23/Equation-Based-Lattice-Structure-Dataset "Various TPMS equations"
 .Sh AUTHORS
 .An Paul A. Patience Aq Mt paul@apatience.com
-.Sh CAVEATS
-Few options exist to customize the formatting style.
-This is by design, in an attempt to simplify the implementation.
-However, since the PRM format is simple,
-adding a few more such options should be possible without complicating
-the implementation too much.
-.Pp
-In-place modification is limited by available memory:
-.Nm
-stores the modified lines in a buffer and writes them after reaching the
-end of each file.
-.Pp
-The names of
-.Ic include Ns d
-PRM files cannot contain leading or trailing spaces and tabs,
-because deal.II trims the argument of
-.Ic include .
-Furthermore,
-deal.II converts any tabs within the argument of
-.Ic include
-to spaces.
-In other words,
-the names of
-.Ic include Ns d
-files cannot contain tabs at all.
-.Nm
-does trim the argument of
-.Ic include ,
-but it does not convert any tabs found within to spaces.
-.Pp
-The following caveats are the result of
-.Nm
-being an
-.Xr awk 1
-script:
-.Bl -bullet
-.It
-Suffixed backups are created by writing out the input one line at a
-time,
-because calling an external utility such as
-.Xr mv 1
-with
-.Xr awk 1 Ns 's
-.Fn system
-function would be less portable.
-.It
-Lines
-.Pq specifically, Ic set Ns No -directive lines
-containing UTF-8 characters are aligned properly only when the
-.Xr awk 1
-program interprets strings as being composed of UTF-8 characters rather
-than bytes.
-.Xr gawk 1
-does this
-.Pq under a UTF-8 locale, and without Fl b ,
-but the other
-.Xr awk 1
-implementations that
-.Nm
-has been tested on don't.
-.El
