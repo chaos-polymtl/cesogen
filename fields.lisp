@@ -708,7 +708,7 @@ If they're missing or NIL, the operations are skipped."
 (defmacro complement (p f)
   (with-operation-arguments p ((f :operation))
     (case p
-      (:copy-point-p nil)
+      (:copy-point-p (eval/mutating-p f))
       (t `(- ,f)))))
 
 (defmacro union (p f1 &rest fs)
@@ -737,14 +737,14 @@ If they're missing or NIL, the operations are skipped."
   (with-operation-arguments p ((f :operation)
                                (d :value))
     (case p
-      (:copy-point-p nil)
+      (:copy-point-p (eval/mutating-p f))
       (t `(- ,f (the real ,d))))))
 
 (defmacro shell (p f d)
   (with-operation-arguments p ((f :operation)
                                (d :value))
     (case p
-      (:copy-point-p nil)
+      (:copy-point-p (eval/mutating-p f))
       (t `(- (abs ,f) (/ (the real ,d) 2))))))
 
 (defmacro move (p f d)
