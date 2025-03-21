@@ -76,16 +76,16 @@
    ;; Oh, I guess because it has to recompile the function each time.
    (cesogen:make-uniform-mesh #(-1 -1 -1 1 1 1) :spacing (make-array 3 :initial-element spacing))
    (if (uiop:string-prefix-p "SHELL-" (symbol-name kind))
-       (cesogen:make-sdf (cesogen:scale
-                          (cesogen:shell
-                           (cesogen:identity (fdefinition (intern (subseq (symbol-name kind) 6) '#:cesogen)))
-                           (* 2 (abs isovalue)))
-                          (make-array 3 :initial-element scale)))
-       (cesogen:make-sdf (cesogen:scale
-                          (cesogen:dilate
-                           (cesogen:identity (fdefinition (intern (symbol-name kind) '#:cesogen)))
-                           isovalue)
-                          (make-array 3 :initial-element scale))))))
+       (let ((fn (fdefinition (intern (subseq (symbol-name kind) 6) '#:cesogen))))
+         (cesogen:sdf-lambda (point)
+           (cesogen:scale
+            (cesogen:shell ((fn)) (() (* 2 (abs isovalue))))
+            scale)))
+       (let ((fn (fdefinition (intern (symbol-name kind) '#:cesogen))))
+         (cesogen:sdf-lambda (point)
+           (cesogen:scale
+            (cesogen:offset ((fn)) isovalue)
+            scale))))))
 
 ;; FIXME Shared isovalue can be negative, but then the positive-only
 ;; ones need to stay positive.
