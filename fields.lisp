@@ -340,6 +340,21 @@ If they're missing or NIL, the operations are skipped."
 ;;; Bah, but pscale is really specific to here, where it can take a
 ;;; scalar or a vector, whereas normally such an feature might not be
 ;;; desired.
+;;;
+;;; The inverse operations are used for operating on SDFs, because the
+;;; point has to be operated on in inverse to apply the standard
+;;; operation to the function.
+;;; Note that the identity operation has to be the standard one for both
+;;; kinds of operations.
+;;; This isn't an issue for any of the operations outside of orient,
+;;; though, because nothing would really change, except possibly error
+;;; messages, e.g., for scaling by 0, though for that specific case, we
+;;; just signal the error in the standard identity.
+;;; The logic is the following: if we want to orient the SDF along #(0 0
+;;; 1), we don't have to do anything, so we are checking the standard
+;;; identity.
+;;; But once we know that we have to change the point, then we have to
+;;; change it in inverse.
 
 (declaim (inline pmove-identity-p))
 (defun pmove-identity-p (dx dy dz)
@@ -354,16 +369,10 @@ If they're missing or NIL, the operations are skipped."
   (cond ((pmove-identity-p dx dy dz) (values x y z))
         (t (values (+ x dx) (+ y dy) (+ z dz)))))
 
-(declaim (inline pinvmove-identity-p))
-(defun pinvmove-identity-p (dx dy dz)
-  "Return non-NIL if translating by (-DX, -DY, -DZ) is the identity operation."
-  (declare (real dx dy dz))
-  (pmove-identity-p dx dy dz))
-
 ;;; Still useful for the version with vector d.
 (declaim (inline pinvmove))
 (defun pinvmove (x y z dx dy dz)
-  "Translate (X, Y, Z) by (-DX, -DY, -DZ)."
+  "Inverse translate (X, Y, Z) by (DX, DY, DZ)."
   (declare (real x y z dx dy dz))
   (pmove x y z (- dx) (- dy) (- dz)))
 
@@ -371,7 +380,8 @@ If they're missing or NIL, the operations are skipped."
 (defun pscale1-identity-p (k)
   "Return non-NIL if scaling by scalar K is the identity operation."
   (declare (real k))
-  (= k 1))
+  (cond ((zerop k) (error "Cannot scale by 0."))
+        (t (= k 1))))
 
 (declaim (inline pscale1))
 (defun pscale1 (x y z k)
@@ -380,26 +390,20 @@ If they're missing or NIL, the operations are skipped."
   (cond ((pscale1-identity-p k) (values x y z))
         (t (values (* x k) (* y k) (* z k)))))
 
-(declaim (inline pinvscale1-identity-p))
-(defun pinvscale1-identity-p (k)
-  "Return non-NIL if scaling by 1/K is the identity operation."
-  (declare (real k))
-  (cond ((zerop k) (error "Cannot scale by 0."))
-        (t (= k 1))))
-
 ;;; (PSCALE1 X Y Z (/ K)) is different.
 (declaim (inline pinvscale1))
 (defun pinvscale1 (x y z k)
-  "Scale (X, Y, Z) by 1/K."
+  "Inverse scale (X, Y, Z) by scalar K."
   (declare (real x y z k))
-  (cond ((pinvscale1-identity-p k) (values x y z))
+  (cond ((pscale1-identity-p k) (values x y z))
         (t (values (/ x k) (/ y k) (/ z k)))))
 
 (declaim (inline pscale3-identity-p))
 (defun pscale3-identity-p (kx ky kz)
   "Return non-NIL if elementwise scaling by (KX, KY, KZ) is the identity operation."
   (declare (real kx ky kz))
-  (and (= kx 1) (= ky 1) (= kz 1)))
+  (cond ((or (zerop kx) (zerop ky) (zerop kz)) (error "Cannot scale by 0."))
+        (t (and (= kx 1) (= ky 1) (= kz 1)))))
 
 (declaim (inline pscale3))
 (defun pscale3 (x y z kx ky kz)
@@ -408,18 +412,11 @@ If they're missing or NIL, the operations are skipped."
   (cond ((pscale3-identity-p kx ky kz) (values x y z))
         (t (values (* x kx) (* y ky) (* z kz)))))
 
-(declaim (inline pinvscale3-identity-p))
-(defun pinvscale3-identity-p (kx ky kz)
-  (declare (real kx ky kz))
-  "Return non-NIL if elementwise scaling by (1/KX, 1/KY, 1/KZ) is the identity operation."
-  (cond ((or (zerop kx) (zerop ky) (zerop kz)) (error "Cannot scale by 0."))
-        (t (and (= kx 1) (= ky 1) (= kz 1)))))
-
 (declaim (inline pinvscale3))
 (defun pinvscale3 (x y z kx ky kz)
-  "Scale (X, Y, Z) elementwise by (1/KX, 1/KY, 1/KZ)."
+  "Inverse scale (X, Y, Z) elementwise by (KX, KY, KZ)."
   (declare (real x y z kx ky kz))
-  (cond ((pinvscale3-identity-p kx ky kz) (values x y z))
+  (cond ((pscale3-identity-p kx ky kz) (values x y z))
         (t (values (/ x kx) (/ y ky) (/ z kz)))))
 
 ;;; There are two ways to deal with zero angles.
@@ -483,23 +480,25 @@ If they're missing or NIL, the operations are skipped."
                               (+ (* y (+ c (* v v 1-c))) (* x (+ uv-uvc ws)) (* z (- vw-vwc us)))
                               (+ (* z (+ c (* w w 1-c))) (* x (- wu-wuc vs)) (* y (+ vw-vwc us)))))))))))
 
-(declaim (inline pinvrotate-identity-p))
-(defun pinvrotate-identity-p (u v w angle)
-  (declare (real u v w angle))
-  "Return non-NIL if rotating about axis (U, V, W) by -ANGLE is the identity operation."
-  (protate-identity-p u v w angle))
-
 (declaim (inline pinvrotate))
 (defun pinvrotate (x y z u v w angle)
-  "Rotate (X, Y, Z) about axis (U, V, W) by -ANGLE."
+  "Inverse rotate (X, Y, Z) about axis (U, V, W) by ANGLE."
   (declare (real x y z u v w angle))
   (protate x y z u v w (- angle)))
 
+;;; There are an infinite number of rotation axes we can take in the xy
+;;; plane to orient along the -z axis.
+;;; Since we cannot choose a proper default, forbid the operation.
+;;; Users can either reflect (when it will be possible), or choose an
+;;; axis themselves and rotate.
+;;; Eventually the orient operation could detect that it is orienting
+;;; rotationally symmetric SDFs along the -z axis and allow it.
 (declaim (inline porient-identity-p))
 (defun porient-identity-p (u v w)
   "Return non-NIL if orienting along axis (U, V, W) is the identity operation."
   (declare (real u v w))
   (cond ((and (zerop u) (zerop v) (zerop w)) (error "Cannot orient along the zero vector."))
+        ((and (zerop u) (zerop v) (minusp w)) (error "Cannot orient along -z axis."))
         (t (and (zerop u) (zerop v) (plusp w)))))
 
 (declaim (inline porient))
@@ -511,23 +510,26 @@ If they're missing or NIL, the operations are skipped."
         ((and (minusp u) (zerop v) (zerop w)) (values (- z) y x))
         ((and (zerop u) (plusp v) (zerop w)) (values x z (- y)))
         ((and (zerop u) (minusp v) (zerop w)) (values x (- z) y))
-        ((and (zerop u) (zerop v) (minusp w)) (values x y (- z)))
         (t (let ((angle (angle-between/z u v w)))
              (multiple-value-bind (u v w) (cross/zp u v w)
                (protate x y z u v w angle))))))
 
-(declaim (inline pinvorient-identity-p))
-(defun pinvorient-identity-p (u v w)
-  "Return non-NIL if orienting along axis (-U, -V, -W) is the identity operation."
-  (declare (real u v w))
-  (cond ((and (zerop u) (zerop v) (zerop w)) (error "Cannot orient along the zero vector."))
-        (t (and (zerop u) (zerop v) (minusp w)))))
-
 (declaim (inline pinvorient))
 (defun pinvorient (x y z u v w)
-  "Orient (X, Y, Z) along axis (-U, -V, -W)."
+  "Inverse orient (X, Y, Z) along axis (U, V, W)."
   (declare (real x y z u v w))
-  (porient x y z (- u) (- v) (- w)))
+  ;; PORIENT-IDENTITY-P checks the signs, so we cannot rely directly on
+  ;; PORIENT here.
+  ;; We could check for identity and then call PORIENT with the inverted
+  ;; axis, but SBCL does not generate as efficient code.
+  (cond ((porient-identity-p u v w) (values x y z))
+        ((and (minusp u) (zerop v) (zerop w)) (values z y (- x)))
+        ((and (plusp u) (zerop v) (zerop w)) (values (- z) y x))
+        ((and (zerop u) (minusp v) (zerop w)) (values x z (- y)))
+        ((and (zerop u) (plusp v) (zerop w)) (values x (- z) y))
+        (t (let ((angle (angle-between/z u v w)))
+             (multiple-value-bind (u v w) (cross/zp u v w)
+               (pinvrotate x y z u v w angle))))))
 
 ;;; SBCL cannot optimize a nop setting the components of P back into
 ;;; itself, e.g., if the rotation angle is 0.
@@ -587,15 +589,15 @@ If they're missing or NIL, the operations are skipped."
          (,operation-identity-p ,@unrolled-args)))))
 
 (define-poperation-into pmove-into pmove pmove-identity-p (p :vector d))
-(define-poperation-into pinvmove-into pinvmove pinvmove-identity-p (p :vector d))
+(define-poperation-into pinvmove-into pinvmove pmove-identity-p (p :vector d))
 (define-poperation-into pscale1-into pscale1 pscale1-identity-p (p :scalar k))
-(define-poperation-into pinvscale1-into pinvscale1 pinvscale1-identity-p (p :scalar k))
+(define-poperation-into pinvscale1-into pinvscale1 pscale1-identity-p (p :scalar k))
 (define-poperation-into pscale3-into pscale3 pscale3-identity-p (p :vector k))
-(define-poperation-into pinvscale3-into pinvscale3 pinvscale3-identity-p (p :vector k))
+(define-poperation-into pinvscale3-into pinvscale3 pscale3-identity-p (p :vector k))
 (define-poperation-into protate-into protate protate-identity-p (p :vector v :scalar angle))
-(define-poperation-into pinvrotate-into pinvrotate pinvrotate-identity-p (p :vector v :scalar angle))
+(define-poperation-into pinvrotate-into pinvrotate protate-identity-p (p :vector v :scalar angle))
 (define-poperation-into porient-into porient porient-identity-p (p :vector v))
-(define-poperation-into pinvorient-into pinvorient pinvorient-identity-p (p :vector v))
+(define-poperation-into pinvorient-into pinvorient porient-identity-p (p :vector v))
 
 (declaim (inline pscale-into))
 (defun pscale-into (p k)
@@ -606,23 +608,14 @@ If they're missing or NIL, the operations are skipped."
   (if (vectorp k) (pinvscale3-into p k) (pinvscale1-into p k)))
 
 (define-poperation-identity-p-into pmove-identity-p-into pmove-identity-p (:vector d))
-(define-poperation-identity-p-into pinvmove-identity-p-into pinvmove-identity-p (:vector d))
 (define-poperation-identity-p-into pscale1-identity-p-into pscale1-identity-p (:scalar k))
-(define-poperation-identity-p-into pinvscale1-identity-p-into pinvscale1-identity-p (:scalar k))
 (define-poperation-identity-p-into pscale3-identity-p-into pscale3-identity-p (:vector k))
-(define-poperation-identity-p-into pinvscale3-identity-p-into pinvscale3-identity-p (:vector k))
 (define-poperation-identity-p-into protate-identity-p-into protate-identity-p (:vector v :scalar angle))
-(define-poperation-identity-p-into pinvrotate-identity-p-into pinvrotate-identity-p (:vector v :scalar angle))
 (define-poperation-identity-p-into porient-identity-p-into porient-identity-p (:vector v))
-(define-poperation-identity-p-into pinvorient-identity-p-into pinvorient-identity-p (:vector v))
 
 (declaim (inline pscale-identity-p-into))
 (defun pscale-identity-p-into (k)
   (if (vectorp k) (pscale3-identity-p-into k) (pscale1-identity-p-into k)))
-
-(declaim (inline pinvscale-identity-p-into))
-(defun pinvscale-identity-p-into (k)
-  (if (vectorp k) (pinvscale3-identity-p-into k) (pinvscale1-identity-p-into k)))
 
 (defmacro with-local-sequence ((sequence) &body body)
   `(let ((,sequence (copy-seq ,sequence)))
@@ -784,6 +777,8 @@ If they're missing or NIL, the operations are skipped."
            ;; the smallest component of the vector.
            ;; I guess that is what is happening here.
            ;; I first saw this product in fogleman/sdf.
+           ;; https://iquilezles.org/articles/distfunctions/ just shows
+           ;; isotropic scaling, where it multiplies by the factor.
            (if (vectorp ,k)
                (min (aref ,k 0) (aref ,k 1) (aref ,k 2))
                ,k))))))
@@ -795,12 +790,12 @@ If they're missing or NIL, the operations are skipped."
                                (angle :value))
     (case p
       (:copy-point-p
-       ;; If V is not constant, we can still assert that the operation is
-       ;; identity.
-       ;; PINVROTATE-INTO calls PINVROTATE-IDENTITY-P-INTO again anyway,
+       ;; If V is not constant, we can still assert that the operation
+       ;; is identity.
+       ;; PINVROTATE-INTO calls PROTATE-IDENTITY-P-INTO again anyway,
        ;; which will catch the situation where the axis is the zero
        ;; vector.
-       (or (not (and (constantp angle) (pinvrotate-identity-p-into
+       (or (not (and (constantp angle) (protate-identity-p-into
                                         (if (constantp v) v #(0 0 1))
                                         angle)))
            (eval/mutating-p f)))
@@ -823,7 +818,7 @@ If they're missing or NIL, the operations are skipped."
                                (v :value))
     (case p
       (:copy-point-p
-       (or (not (and (constantp v) (pinvorient-identity-p-into v)))
+       (or (not (and (constantp v) (porient-identity-p-into v)))
            (eval/mutating-p f)))
       (t `(progn (pinvorient-into ,p ,v) ,f)))))
 
