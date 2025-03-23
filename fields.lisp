@@ -356,6 +356,25 @@ If they're missing or NIL, the operations are skipped."
 ;;; But once we know that we have to change the point, then we have to
 ;;; change it in inverse.
 
+(declaim (inline foffset))
+(defun foffset (f d)
+  "Return the offset of distance D of F."
+  (declare (real f d))
+  (- f d))
+
+(declaim (inline fshell-check))
+(defun fshell-check (d)
+  "Check if taking the shell of thickness D is a valid operation."
+  (unless (plusp d)
+    (error "Cannot take the shell of thickness ~A." d)))
+
+(declaim (inline fshell))
+(defun fshell (f d)
+  "Return the shell of thickness D of F."
+  (declare (real f d))
+  (fshell-check d)
+  (- (abs f) (/ d 2)))
+
 (declaim (inline pmove-identity-p))
 (defun pmove-identity-p (dx dy dz)
   "Return non-NIL if translating by (DX, DY, DZ) is the identity operation."
@@ -488,7 +507,11 @@ If they're missing or NIL, the operations are skipped."
 
 ;;; There are an infinite number of rotation axes we can take in the xy
 ;;; plane to orient along the -z axis.
-;;; Since we cannot choose a proper default, forbid the operation.
+;;; Since we cannot choose a proper default, and because reflecting
+;;; across the xy plane is inadvisable because the resulting object
+;;; cannot be obtained by any rotation — except if the initial object is
+;;; fully rotationally symmetric about the z axis — forbid the
+;;; operation.
 ;;; Users can either reflect (when it will be possible), or choose an
 ;;; axis themselves and rotate.
 ;;; Eventually the orient operation could detect that it is orienting
@@ -731,14 +754,14 @@ If they're missing or NIL, the operations are skipped."
                                (d :value))
     (case p
       (:copy-point-p (eval/mutating-p f))
-      (t `(- ,f (the real ,d))))))
+      (t `(foffset ,f ,d)))))
 
 (defmacro shell (p f d)
   (with-operation-arguments p ((f :operation)
                                (d :value))
     (case p
       (:copy-point-p (eval/mutating-p f))
-      (t `(- (abs ,f) (/ (the real ,d) 2))))))
+      (t `(fshell ,f ,d)))))
 
 (defmacro move (p f d)
   (with-operation-arguments p ((f :operation)
@@ -1242,6 +1265,10 @@ If they're missing or NIL, the operations are skipped."
 
 ;;; Cases:
 ;;;
+;;;   (shell* (bounds -1 -1 -1 1 1 1) 0)
+;;;   ;; => error
+;;;   (shell* (bounds -1 -1 -1 1 1 1) -1)
+;;;   ;; => error
 ;;;   (shell* (bounds -1 -1 -1 1 1 1) 2)
 ;;;   ;; => #<BOUNDS -2 -2 -2 2 2 2>
 ;;;   (shell* (bounds -1 -1 (-inf) 1 1 (+inf)) 2)
@@ -1249,6 +1276,7 @@ If they're missing or NIL, the operations are skipped."
 (defun shell* (a d)
   (declare (bounds a)
            (real d))
+  (fshell-check d)
   (let ((d/2 (/ d 2)))
     (bounds (bound+ (bounds-lx a) (- d/2))
             (bound+ (bounds-ly a) (- d/2))
@@ -1259,6 +1287,8 @@ If they're missing or NIL, the operations are skipped."
 
 ;;; Cases:
 ;;;
+;;;   (move* (bounds -1 -1 -1 1 1 1) #(0 0 0))
+;;;   ;; => #<BOUNDS -1 -1 -1 1 1 1>
 ;;;   (move* (bounds -1 -1 -1 1 1 1) #(1 1 1))
 ;;;   ;; => #<BOUNDS 0 0 0 2 2 2>
 ;;;   (move* (bounds -1 -1 (-inf) 1 1 (+inf)) #(1 1 1))
@@ -1266,6 +1296,8 @@ If they're missing or NIL, the operations are skipped."
 (defun move* (a d)
   (declare (bounds a)
            ((vector * 3) d))
+  (when (pmove-identity-p-into d)
+    (return-from move* a))
   (bounds (bound+ (bounds-lx a) (aref d 0))
           (bound+ (bounds-ly a) (aref d 1))
           (bound+ (bounds-lz a) (aref d 2))
@@ -1275,6 +1307,10 @@ If they're missing or NIL, the operations are skipped."
 
 ;;; Positive cases:
 ;;;
+;;;   (scale* (bounds -1 -1 -1 1 1 1) 1)
+;;;   ;; => #<BOUNDS -1 -1 -1 1 1 1>
+;;;   (scale* (bounds -1 -1 -1 1 1 1) 0)
+;;;   ;; => error
 ;;;   (scale* (bounds -1 -1 -1 1 1 1) 2)
 ;;;   ;; => #<BOUNDS -2 -2 -2 2 2 2>
 ;;;   (scale* (bounds -1 -1 -1 1 1 1) #(1 2 3))
@@ -1293,6 +1329,8 @@ If they're missing or NIL, the operations are skipped."
 (defun scale* (a k)
   (declare (bounds a)
            ((or real (vector * 3)) k))
+  (when (pscale-identity-p-into k)
+    (return-from scale* a))
   (let ((lx (bounds-lx a))
         (ly (bounds-ly a))
         (lz (bounds-lz a))
@@ -1302,8 +1340,6 @@ If they're missing or NIL, the operations are skipped."
         (kx (if (vectorp k) (aref k 0) k))
         (ky (if (vectorp k) (aref k 1) k))
         (kz (if (vectorp k) (aref k 2) k)))
-    (when (or (zerop kx) (zerop ky) (zerop kz))
-      (error "Cannot scale by 0."))
     (bounds (bound* kx (if (minusp kx) ux lx))
             (bound* ky (if (minusp ky) uy ly))
             (bound* kz (if (minusp kz) uz lz))
@@ -1313,6 +1349,10 @@ If they're missing or NIL, the operations are skipped."
 
 ;;; Cases:
 ;;;
+;;;   (rotate* (bounds 0 0 0 1 1 1) #(0 0 1) 0)
+;;;   ;; => #<BOUNDS 0 0 0 1 1 1>
+;;;   (rotate* (bounds 0 0 0 1 1 1) #(0 0 0) 0)
+;;;   ;; => error
 ;;;   (rotate* (bounds 0 0 0 1 1 1) #(0 0 1) (* 2 pi))
 ;;;   ;; => #<BOUNDS 0.0d0 -2.4492935982947064d-16 0 1.0000000000000002d0 1.0d0 1>
 ;;;   (rotate* (bounds 0 0 0 1 1 1) #(0 0 1) pi)
@@ -1325,6 +1365,8 @@ If they're missing or NIL, the operations are skipped."
   (declare (bounds a)
            ((vector * 3) v)
            (real angle))
+  (when (protate-identity-p-into v angle)
+    (return-from rotate* a))
   ;; Checking if the angle is a multiple of pi/2 is risky, and anyway
   ;; the result will most likely be boxed at the end.
   ;; But we are already checking for 0, maybe a threshold a few times
@@ -1350,90 +1392,171 @@ If they're missing or NIL, the operations are skipped."
              (if (or (infinityp (bound-value l0))
                      (infinityp (bound-value u0)))
                  (complement-bound bound) bound))))
-    (let ((vx (aref v 0))
+    (let ((lx (bounds-lx a))
+          (ly (bounds-ly a))
+          (lz (bounds-lz a))
+          (ux (bounds-ux a))
+          (uy (bounds-uy a))
+          (uz (bounds-uz a))
+          (vx (aref v 0))
           (vy (aref v 1))
           (vz (aref v 2)))
       (cond
-        ((and (zerop vx) (zerop vy) (zerop vz))
-         (error "Cannot rotate about the zero vector."))
-        ((zerop angle) a)
-        (t
-         (let ((lx (bounds-lx a))
-               (ly (bounds-ly a))
-               (lz (bounds-lz a))
-               (ux (bounds-ux a))
-               (uy (bounds-uy a))
-               (uz (bounds-uz a)))
-           (cond
-             ((not (or (infinity-bound-p lx) (infinity-bound-p ly) (infinity-bound-p lz)
-                       (infinity-bound-p ux) (infinity-bound-p uy) (infinity-bound-p uz)))
-              (let* ((l (vector (bound-real lx) (bound-real ly) (bound-real lz)))
-                     (u (vector (bound-real ux) (bound-real uy) (bound-real uz)))
-                     (p0 l)
-                     (p1 (vector (aref u 0) (aref l 1) (aref l 2)))
-                     (p2 (vector (aref l 0) (aref u 1) (aref l 2)))
-                     (p3 (vector (aref u 0) (aref u 1) (aref l 2)))
-                     (p4 (vector (aref l 0) (aref l 1) (aref u 2)))
-                     (p5 (vector (aref u 0) (aref l 1) (aref u 2)))
-                     (p6 (vector (aref l 0) (aref u 1) (aref u 2)))
-                     (p7 u))
-                ;; Could optimize with X-AXIS-P, etc., but the bounding box
-                ;; is evaluated much less often than the SDF, so it's not worth it.
-                (protate-into p0 v angle)
-                (protate-into p1 v angle)
-                (protate-into p2 v angle)
-                (protate-into p3 v angle)
-                (protate-into p4 v angle)
-                (protate-into p5 v angle)
-                (protate-into p6 v angle)
-                (protate-into p7 v angle)
-                (bounds (min* lx ux
-                              (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0)
-                              (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                        (min* ly uy
-                              (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1)
-                              (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                        (min* lz uz
-                              (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2)
-                              (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
-                        (max* lx ux
-                              (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0)
-                              (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
-                        (max* ly uy
-                              (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1)
-                              (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
-                        (max* lz uz
-                              (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2)
-                              (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2)))))
-             ((and (zerop vy) (zerop vz)) (bounds lx (-inf) (-inf) ux (+inf) (+inf)))
-             ((and (zerop vx) (zerop vz)) (bounds (-inf) ly (-inf) (+inf) uy (+inf)))
-             ((and (zerop vx) (zerop vy)) (bounds (-inf) (-inf) lz (+inf) (+inf) uz))
-             (t (bounds (-inf) (-inf) (-inf) (+inf) (+inf) (+inf))))))))))
+        ((not (or (infinity-bound-p lx) (infinity-bound-p ly) (infinity-bound-p lz)
+                  (infinity-bound-p ux) (infinity-bound-p uy) (infinity-bound-p uz)))
+         (flet ((min/x (a &rest bs) (apply #'min* lx ux a bs))
+                (min/y (a &rest bs) (apply #'min* ly uy a bs))
+                (min/z (a &rest bs) (apply #'min* lz uz a bs))
+                (max/x (a &rest bs) (apply #'max* lx ux a bs))
+                (max/y (a &rest bs) (apply #'max* ly uy a bs))
+                (max/z (a &rest bs) (apply #'max* lz uz a bs)))
+           (let* ((l (vector (bound-real lx) (bound-real ly) (bound-real lz)))
+                  (u (vector (bound-real ux) (bound-real uy) (bound-real uz)))
+                  (p0 l)
+                  (p1 (vector (aref u 0) (aref l 1) (aref l 2)))
+                  (p2 (vector (aref l 0) (aref u 1) (aref l 2)))
+                  (p3 (vector (aref u 0) (aref u 1) (aref l 2)))
+                  (p4 (vector (aref l 0) (aref l 1) (aref u 2)))
+                  (p5 (vector (aref u 0) (aref l 1) (aref u 2)))
+                  (p6 (vector (aref l 0) (aref u 1) (aref u 2)))
+                  (p7 u))
+             ;; Could optimize with X-AXIS-P, etc., but the bounding box
+             ;; is evaluated much less often than the SDF, so it's not worth it.
+             (protate-into p0 v angle)
+             (protate-into p1 v angle)
+             (protate-into p2 v angle)
+             (protate-into p3 v angle)
+             (protate-into p4 v angle)
+             (protate-into p5 v angle)
+             (protate-into p6 v angle)
+             (protate-into p7 v angle)
+             (bounds (min/x (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0)
+                            (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                     (min/y (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1)
+                            (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                     (min/z (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2)
+                            (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))
+                     (max/x (aref p0 0) (aref p1 0) (aref p2 0) (aref p3 0)
+                            (aref p4 0) (aref p5 0) (aref p6 0) (aref p7 0))
+                     (max/y (aref p0 1) (aref p1 1) (aref p2 1) (aref p3 1)
+                            (aref p4 1) (aref p5 1) (aref p6 1) (aref p7 1))
+                     (max/z (aref p0 2) (aref p1 2) (aref p2 2) (aref p3 2)
+                            (aref p4 2) (aref p5 2) (aref p6 2) (aref p7 2))))))
+        ;; x-axis
+        ((and (zerop vy) (zerop vz)) (bounds lx (-inf) (-inf) ux (+inf) (+inf)))
+        ;; y-axis
+        ((and (zerop vx) (zerop vz)) (bounds (-inf) ly (-inf) (+inf) uy (+inf)))
+        ;; z-axis
+        ((and (zerop vx) (zerop vy)) (bounds (-inf) (-inf) lz (+inf) (+inf) uz))
+        (t (bounds (-inf) (-inf) (-inf) (+inf) (+inf) (+inf)))))))
 
 ;;; Cases:
 ;;;
-;;;   (orient* (bounds 0 0 0 1 1 1) #(0 0 1))
-;;;   ;; => #<BOUNDS 0 0 0 1 1 1>
-;;;   (orient* (bounds 0 0 0 1 1 1) #(0 0 -1)) ; FIXME
-;;;   (orient* (bounds 0 0 0 1 1 1) #(1 0 0))
-;;;   ;; => #<BOUNDS -4.371139e-8 0 -1.0 1.0 1 -0.0>
+;;;   (orient* (bounds 0 0 0 2 2 2) #(0 0 1))
+;;;   ;; => #<BOUNDS 0 0 0 2 2 2>
+;;;   (orient* (bounds 0 0 0 2 2 2) #(0 0 -1))
+;;;   ;; => error
+;;;   (orient* (bounds 0 0 0 2 2 2) #(0 0 0))
+;;;   ;; => error
+;;;   (orient* (bounds 0 0 0 1 1 1) #(1 0 1))
+;;;   ;; => #<BOUNDS 0.0 0 -0.70710677 1.4142135 1 0.70710677>
+;;;   (orient* (bounds 0 0 0 1 1 1) #(0 1 1))
+;;;   ;; => #<BOUNDS 0 0.0 -0.70710677 1 1.4142135 0.70710677>
+;;;
+;;;   ;; x axis
+;;;   (orient* (bounds 0 0 0 2 2 2) #(1 0 0))
+;;;   ;; => #<BOUNDS 0 0 -2 2 2 0>
+;;;   (orient* (bounds 0 0 0 2 2 2) #(-1 0 0))
+;;;   ;; => #<BOUNDS -2 0 0 0 2 2>
+;;;   (rotate* (bounds 0 0 0 2 2 2) #(0 1 0) (/ pi 2))
+;;;   ;; => #<BOUNDS 0.0d0 0 -2.0d0 2.0d0 2 1.2246467991473532d-16>
+;;;   (rotate* (bounds 0 0 0 2 2 2) #(0 -1 0) (/ pi 2))
+;;;   ;; => #<BOUNDS -2.0d0 0 0.0d0 1.2246467991473532d-16 2 2.0d0>
+;;;
+;;;   ;; y axis
+;;;   (orient* (bounds 0 0 0 2 2 2) #(0 1 0))
+;;;   ;; => #<BOUNDS 0 0 -2 2 2 0>
+;;;   (orient* (bounds 0 0 0 2 2 2) #(0 -1 0))
+;;;   ;; => #<BOUNDS 0 -2 0 2 0 2>
+;;;   (rotate* (bounds 0 0 0 2 2 2) #(-1 0 0) (/ pi 2))
+;;;   ;; => #<BOUNDS 0 0.0d0 -2.0d0 2 2.0d0 1.2246467991473532d-16>
+;;;   (rotate* (bounds 0 0 0 2 2 2) #(1 0 0) (/ pi 2))
+;;;   ;; => #<BOUNDS 0 -2.0d0 0.0d0 2 1.2246467991473532d-16 2.0d0>
 (defun orient* (a v)
   (declare (bounds a)
            ((vector * 3) v))
-  (let ((vx (aref v 0))
-        (vy (aref v 1))
-        (vz (aref v 2)))
-    (cond ((and (zerop vx) (zerop vy) (zerop vz))
-           (error "Cannot orient along the zero vector."))
-          ((and (zerop vx) (zerop vy) (plusp vz)) a)
-          ((and (zerop vx) (zerop vy) (minusp vz))
-           (error "ahhh"))
-          ;; Could fall back on the actual orient operation, but would need to
-          ;; handle all the infinities like in ROTATE*.
-          (t
-           (rotate* a (multiple-value-bind (u v w) (cross/zp vx vy vz)
-                        (make-array 3 :initial-contents (list u v w)))
-                    (angle-between/z vx vy vz))))))
+  (when (porient-identity-p-into v)
+    (return-from orient* a))
+  (flet ((bound-real (bound)
+           (let ((value (bound-value bound)))
+             (if (infinityp value) (bound-complement bound) value)))
+         ;; XXX Does complementing the result if only one of the initial bounds
+         ;; is infinity make sense?
+         ;; I don't think I have tested that case.
+         (min* (l0 u0 number &rest numbers)
+           (let ((bound (lbound (reduce #'extended-min numbers :initial-value number))))
+             (if (or (infinityp (bound-value l0))
+                     (infinityp (bound-value u0)))
+                 (complement-bound bound) bound)))
+         (max* (l0 u0 number &rest numbers)
+           (let ((bound (ubound (reduce #'extended-max numbers :initial-value number))))
+             (if (or (infinityp (bound-value l0))
+                     (infinityp (bound-value u0)))
+                 (complement-bound bound) bound))))
+    (let ((lx (bounds-lx a))
+          (ly (bounds-ly a))
+          (lz (bounds-lz a))
+          (ux (bounds-ux a))
+          (uy (bounds-uy a))
+          (uz (bounds-uz a))
+          (vx (aref v 0))
+          (vy (aref v 1))
+          (vz (aref v 2)))
+      (flet ((min/x (a b) (min* lx ux a b))
+             (min/y (a b) (min* ly uy a b))
+             (min/z (a b) (min* lz uz a b))
+             (max/x (a b) (max* lx ux a b))
+             (max/y (a b) (max* ly uy a b))
+             (max/z (a b) (max* lz uz a b)))
+        (let ((lx (bound-real lx))
+              (ly (bound-real ly))
+              (lz (bound-real lz))
+              (ux (bound-real ux))
+              (uy (bound-real uy))
+              (uz (bound-real uz)))
+          (cond
+            ;; +x axis
+            ((and (plusp vx) (zerop vy) (zerop vz))
+             (let ((-lx (extended-negate lx))
+                   (-ux (extended-negate ux)))
+               (bounds (min/x lz uz) (min/y ly uy) (min/z -lx -ux)
+                       (max/x lz uz) (max/y ly uy) (max/z -lx -ux))))
+            ;; -x axis
+            ((and (minusp vx) (zerop vy) (zerop vz))
+             (let ((-lz (extended-negate lz))
+                   (-uz (extended-negate uz)))
+               (bounds (min/x -lz -uz) (min/y ly uy) (min/z lx ux)
+                       (max/x -lz -uz) (max/y ly uy) (max/z lx ux))))
+            ;; +y axis
+            ((and (zerop vx) (plusp vy) (zerop vz))
+             (let ((-ly (extended-negate ly))
+                   (-uy (extended-negate uy)))
+               (bounds lx (min/y lz uz) (min/z -ly -uy)
+                       ux (max/y lz uz) (max/z -ly -uy))))
+            ;; -y axis
+            ((and (zerop vx) (minusp vy) (zerop vz))
+             (let ((-lz (extended-negate lz))
+                   (-uz (extended-negate uz)))
+               (bounds lx (min/y -lz -uz) (min/z ly uy)
+                       ux (max/y -lz -uz) (max/z ly uy))))
+            ;; Could fall back on the actual orient operation, but would need to
+            ;; handle all the infinities like in ROTATE*.
+            ;;
+            ;; FIXME At this point I might be able to.
+            (t
+             (rotate* a (multiple-value-bind (u v w) (cross/zp vx vy vz)
+                          (make-array 3 :initial-contents (list u v w)))
+                      (angle-between/z vx vy vz)))))))))
 
 ;;;** Primitive shapes
 
