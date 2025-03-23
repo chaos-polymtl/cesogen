@@ -1,6 +1,6 @@
 .\" SPDX-FileCopyrightText: Copyright (c) 2024-2025 Paul A. Patience <paul@apatience.com>
 .\" SPDX-License-Identifier: MIT
-.Dd March 19, 2025
+.Dd March 23, 2025
 .Dt CESOGEN 1
 .Os
 .Sh NAME
@@ -11,7 +11,7 @@
 .Op Fl v
 .Op Fl b Ar bounds
 .Op Fl o Ar file
-.Op Fl s Ar spacing
+.Op Fl s Ar samples
 .Op Fl \-backtrace
 .Op Fl \-help
 .Op Cm @ Ns Ar file
@@ -60,6 +60,21 @@ they are described alongside them,
 and SDF operations are assumed to consist only of SDF-unary and
 SDF-binary operations.
 .Pp
+Anywhere real numbers are accepted as argument to an option or
+operation,
+mathematical expressions are also accepted,
+the syntax of which is described alongside the
+.Ic expression
+operation,
+but note that the
+.Ic expression
+operation accepts the implicit variables
+.Cm x ,
+.Cm y ,
+and
+.Cm z
+which are rejected in general.
+.Pp
 The options are as follows:
 .Bl -tag -width Ds
 .It Fl \-backtrace
@@ -67,16 +82,15 @@ Print backtrace on error.
 .It Fl \-help
 Print help message and exit.
 .It Fl b Ar lx Ns , Ns Ar ly Ns , Ns Ar lz Ns , Ns Ar ux Ns , Ns Ar uy Ns , Ns Ar uz
-Use a contouring grid with the specified bounds instead of the default,
+Override the resulting SDF's estimated bounds with those specified,
 where
 .Pq Ar lx Ns , Ns Ar ly Ns , Ns Ar lz
 and
 .Pq Ar ux Ns , Ns Ar uy Ns , Ns Ar uz
-are the lower and upper corners of the corresponding bounding box,
-respectively.
+are the lower and upper bounds, respectively.
 .Pp
-The default bounds are estimated from the SDFs and SDF operations
-provided and may be wrong.
+The estimated bounds may not be tight depending on the SDF operations
+provided (e.g., rotation) and in some cases may be wrong.
 Estimated lower and upper bounds equal to negative and positive
 infinity, respectively, are clamped to -1 and 1, respectively.
 .It Fl o Ar file
@@ -102,20 +116,20 @@ STL format, binary.
 .Pp
 The extensions are matched case insensitively.
 .It Fl s Ar s Ns | Ns Ar sx Ns , Ns Ar sy Ns , Ns Ar sz
-Use a contouring grid with the specified spacing instead of the default,
+Override the default number of samples to take of the resulting SDF,
 where
 .Ar s
-applies to all dimensions and
+is a total number of samples which will be evenly distributed across all
+dimensions,
+and
 .Ar sx ,
 .Ar sy
 and
 .Ar sz
 apply to the dimensions individually.
 .Pp
-The default spacing usually results in a coarse mesh suitable for
-preliminary inspection,
-and is computed from a grid size which is itself computed from the
-bounds' shortest dimension.
+The default number of samples usually results in a coarse mesh suitable
+for preliminary inspection.
 .It Fl v
 Print diagnostic messages.
 .It Cm @ Ns Ar file
@@ -216,26 +230,7 @@ their unit cells are of size 1×1×1.
 The SDF-nullary operations are the following:
 .Pp
 .Bl -tag -width Ds
-.It Ic file Ar file
-Read
-.Ar file
-as a mesh and compute its SDF.
-The file format is determined from the file extension.
-The following extensions are recognized:
-.Pp
-.Bl -tag -width Ds -compact
-.It .obj
-OBJ format, text.
-.It .off
-OFF format, text or binary.
-.It .ply
-PLY format, text or binary.
-.It .stl
-STL format, text or binary.
-.El
-.Pp
-The extensions are matched case insensitively.
-.It Ic equation Ar string
+.It Ic expression Ar string
 Parse
 .Ar string
 as an infix expression representing the implicit equation of an SDF with
@@ -290,6 +285,25 @@ The supported constants are the following:
 .It Cm pi
 Half-circle constant.
 .El
+.It Ic file Ar file
+Read
+.Ar file
+as a mesh and compute its SDF.
+The file format is determined from the file extension.
+The following extensions are recognized:
+.Pp
+.Bl -tag -width Ds -compact
+.It .obj
+OBJ format, text.
+.It .off
+OFF format, text or binary.
+.It .ply
+PLY format, text or binary.
+.It .stl
+STL format, text or binary.
+.El
+.Pp
+The extensions are matched case insensitively.
 .El
 .Pp
 .Sh SDF OPERATIONS
@@ -346,11 +360,23 @@ writing to
 .Pp
 .Dl $ cesogen tpms.gyroid
 .Pp
-Generate a spherical gyroid:
+Generate a spherical P surface,
+writing to
+.Pa p.ply :
 .Pp
-.Dl $ cesogen tpms.gyroid sphere intersection
+.Dl $ cesogen -o p.ply tpms.p sphere intersection
 .Pp
-Generate an hourglass:
+Generate a Neovius surface with a smaller cell size and more samples to
+improve the resolution:
+.Pp
+.Dl $ cesogen -s 50^3 tpms.neovius scale 1/2
+.Pp
+Another way to generate just as many, though larger, Neovius cells is to
+expand the bounds:
+.Pp
+.Dl $ cesogen -s 50^3 -b -2,-2,-2,2,2,2 tpms.neovius
+.Pp
+Generate an hourglass-like object:
 .Pp
 .Bd -literal -offset indent
 $ cesogen cylinder scale 1/2 orient 1,0,0 move 0,-1,0 complement \\

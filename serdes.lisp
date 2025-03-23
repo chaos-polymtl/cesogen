@@ -261,7 +261,7 @@ This function is inlinable."
 
 (defun smallest-index-type (indices)
   "Return the smallest index type that can fit the elements of INDICES."
-  (let ((max (reduce #'max indices)))
+  (let ((max (reduce #'max indices :initial-value 0)))
     (values
      (cond ((< max (ash 1 8)) '(unsigned-byte 8))
            ((< max (ash 1 16)) '(unsigned-byte 16))

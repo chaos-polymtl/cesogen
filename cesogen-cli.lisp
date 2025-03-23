@@ -36,7 +36,7 @@
     :key :backtrace)
    (clingon:make-option
     :string
-    :description "explicit bounds of contouring grid"
+    :description "explicit bounds of SDF"
     :short-name #\b
     :parameter "BOUNDS"
     :key :bounds)
@@ -57,10 +57,10 @@
     :key :output-file)
    (clingon:make-option
     :string
-    :description "spacing of contouring grid"
+    :description "samples to take of SDF"
     :short-name #\s
-    :parameter "SPACING"
-    :key :spacing)
+    :parameter "SAMPLES"
+    :key :samples)
    (clingon:make-option
     :boolean/true
     :description "print diagnostic messages"
@@ -71,22 +71,41 @@
   (let ((string (clingon:getopt cmd :bounds)))
     (if (null string) nil (cesogen/fields::parse-vector string 6))))
 
-(defun parse-spacing (cmd bounds)
-  (let ((string (clingon:getopt cmd :spacing)))
-    (if string
-        (let ((spacing (ignore-errors (cesogen/fields::parse-number* string))))
-          (setf spacing (if spacing (vector spacing spacing spacing)
-                            (cesogen/fields::parse-vector string)))
-          (when (find-if-not #'plusp spacing)
-            (format *error-output* "cesogen: nonpositive spacing in ~S~%" string)
-            (clingon:exit +exit-failure+))
-          spacing)
-        (let ((spacing (/ (min (- (aref bounds 3) (aref bounds 0))
-                               (- (aref bounds 4) (aref bounds 1))
-                               (- (aref bounds 5) (aref bounds 2)))
-                          ;; Like Meshing.jl. TODO Choose better value? Why 24?
-                          (1- 24))))
-          (vector spacing spacing spacing)))))
+(defun distribute-samples (samples bounds)
+  (if (vectorp samples) samples
+      (let* ((dx (- (aref bounds 3) (aref bounds 0)))
+             (dy (- (aref bounds 4) (aref bounds 1)))
+             (dz (- (aref bounds 5) (aref bounds 2)))
+             (du (min dx dy dz))        ; minimal bound width
+             (kx (/ dx du))
+             (ky (/ dy du))
+             (kz (/ dz du))
+             (nu (if (null samples) 25
+                     (expt (/ samples (* kx ky kz)) 1/3))))
+        (vector (max 1 (round (* nu kx)))
+                (max 1 (round (* nu ky)))
+                (max 1 (round (* nu kz)))))))
+
+(defun parse-samples (cmd)
+  (let ((string (clingon:getopt cmd :samples)))
+    (if (null string) nil
+        (let ((samples (ignore-errors (cesogen/fields::parse-number* string))))
+          (cond ((not (null samples))
+                 (unless (plusp samples)
+                   (format *error-output* "cesogen: samples ~S is nonpositive~%" string)
+                   (clingon:exit +exit-failure+))
+                 (unless (zerop (mod samples 1))
+                   (format *error-output* "cesogen: samples ~S is noninteger~%" string)
+                   (clingon:exit +exit-failure+)))
+                (t
+                 (setf samples (cesogen/fields::parse-vector string))
+                 (when (find-if-not #'plusp samples)
+                   (format *error-output* "cesogen: nonpositive samples in ~S~%" string)
+                   (clingon:exit +exit-failure+))
+                 (when (find-if-not (lambda (x) (zerop (mod x 1))) samples)
+                   (format *error-output* "cesogen: noninteger samples in ~S~%" string)
+                   (clingon:exit +exit-failure+))))
+          samples))))
 
 (defun format-bounds (stream bounds)
   (cond ((null stream)
@@ -163,7 +182,7 @@
         ;; it all the way.
         ;; Actually, I close everything, so it might just
         ;; look flat in the end.
-        (let ((grid (make-uniform-mesh box :spacing (parse-spacing cmd box))))
+        (let ((grid (make-uniform-mesh box :dimensions (distribute-samples (parse-samples cmd) box))))
           (when (clingon:getopt cmd :verbose)
             (format *error-output* "cesogen: grid bounds: ~A~%"
                     (format-bounds nil (bounds grid)))
@@ -188,8 +207,8 @@
   (clingon:make-command
    :name "cesogen"
    :description "cellular solid generator"
-   :version "0.1.0"
-   :usage "[-v] [-o <OUTPUT>] [-s <SPACING>] <ARGUMENT> ..."
+   :version "0.0"
+   :usage "[-v] [-b BOUNDS] [-o FILE] [-s SAMPLES] SDF ..."
    :options (top-level/options)
    :handler #'top-level/handler))
 

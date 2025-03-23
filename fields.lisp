@@ -3491,11 +3491,11 @@ difference."
     ("tpms.qstar" q*-surface 0 ())
     ("tpms.c-g" cg-surface 0 ())
     ("tpms.slotted-p" slotted-p 0 ())
-    ;; The file and equation operations are different because they need
+    ;; The expression and file operations are different because they need
     ;; to fill the DSL manually.
     ;; Could extract the functions and simplify everything.
+    ("expression" nil 0 (t))
     ("file" nil 0 (t))
-    ("equation" nil 0 (t))
     ("offset" offset 1 (number) offset*)
     ("shell" shell 1 (number) shell*)
     ("move" move 1 (vector) move*)
@@ -3635,7 +3635,7 @@ difference."
                 ;;   (parse-sdf "box move ,,")
                 ;;   (parse-sdf "box move a,b,c")
                 ;;   (parse-sdf "box scale box")
-                ;;   (parse-sdf '("equation" ""))
+                ;;   (parse-sdf '("expression" ""))
                 ;;   (parse-sdf '("file" ""))
                 ;;
                 ;; The error messages could be improved; in particular,
@@ -3656,16 +3656,16 @@ difference."
               (cond
                 ;; Cases:
                 ;;
-                ;;   (parse-sdf "equation x+y+z")
-                ;;   (parse-sdf "equation x+y+z move 1,0,0")
+                ;;   (parse-sdf "expression x+y+z")
+                ;;   (parse-sdf "expression x+y+z move 1,0,0")
                 ;;
-                ;; Maybe EQUATION and FILE should be first-class operations, i.e.,
+                ;; Maybe EXPRESSION and FILE should be first-class operations, i.e.,
                 ;; with macros, and then we can consolidate these cases with the last.
-                ((equal word "equation")
+                ((equal word "expression")
                  (assert (zerop n-left))
-                 (let ((equation (first op-args)))
-                   (push `((,(equation equation))) sdfs)
-                   (push equation sdfs-list))
+                 (let ((expression (first op-args)))
+                   (push `((,(equation expression))) sdfs)
+                   (push expression sdfs-list))
                  (when (null explicit-bbox)
                    ;; Do not bother trying to compute it.
                    (push (bounds (-inf) (-inf) (-inf) (+inf) (+inf) (+inf)) bboxes)))
