@@ -91,18 +91,71 @@ Generate a cubic gyroid, writing to file out.ply:
 cesogen tpms.gyroid
 ```
 
-Generate a spherical gyroid:
-
-```sh 
-cesogen tpms.gyroid sphere intersection
-```
-
-Generate an hourglass:
+Generate a spherical P surface, writing to file p.ply:
 
 ```sh
-cesogen cylinder scale 1/2 orient 1,0,0 move 0,-1,0 complement \
-        cylinder scale 1/2 orient 1,0,0 move 0,1,0 complement \
-        intersection
+cesogen -o p.ply tpms.p sphere intersection
+```
+
+Generate a Neovius surface with a smaller cell size and more samples to
+improve the resolution:
+
+```sh
+cesogen -s 50^3 tpms.neovius scale 1/2
+```
+
+Expand the bounds instead of shrinking the cell size to generate just as
+many, though larger, Neovius cells:
+
+```sh
+cesogen -s 50^3 -b -2,-2,-2,2,2,2 tpms.neovius
+```
+
+Generate an F-RD endoskeleton:
+
+```sh
+cesogen tpms.frd offset 0.5
+```
+
+And the corresponding exoskeleton:
+
+```sh
+cesogen tpms.frd offset 0.5 complement
+```
+
+Generate a gyroid shell:
+
+```sh 
+cesogen tpms.gyroid shell 1
+```
+
+And an eccentric version:
+
+```sh 
+cesogen tpms.gyroid offset 0.4 shell 1
+```
+
+Generate a P surface via its explicit expression:
+
+```sh 
+cesogen expression 'cos(2pi*x)+cos(2pi*y)+cos(2pi*z)'
+```
+
+Generate an hourglass-like object:
+
+```sh 
+cesogen -b -1,-1,-1,1,1,1 \
+        cylinder scale 1/2 orient 1,0,0 move 0,-1,0 \
+        cylinder scale 1/2 orient 1,0,0 move 0,1,0 \
+        union complement
+```
+
+Another way to generate the same object:
+
+```sh 
+cesogen -b -1,-1,-1,1,1,1 \
+        cylinder move 0,-2,0 cylinder move 0,2,0 union \
+        scale 1/2 orient 1,0,0 complement
 ```
 
 ## Documentation

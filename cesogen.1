@@ -371,17 +371,46 @@ improve the resolution:
 .Pp
 .Dl $ cesogen -s 50^3 tpms.neovius scale 1/2
 .Pp
-Another way to generate just as many, though larger, Neovius cells is to
-expand the bounds:
+Expand the bounds instead of shrinking the cell size to generate just as
+many, though larger, Neovius cells:
 .Pp
 .Dl $ cesogen -s 50^3 -b -2,-2,-2,2,2,2 tpms.neovius
+.Pp
+Generate an F-RD endoskeleton:
+.Pp
+.Dl $ cesogen tpms.frd offset 0.5
+.Pp
+And the corresponding exoskeleton:
+.Pp
+.Dl $ cesogen tpms.frd offset 0.5 complement
+.Pp
+Generate a gyroid shell:
+.Pp
+.Dl $ cesogen tpms.gyroid shell 1
+.Pp
+And an eccentric version:
+.Pp
+.Dl $ cesogen tpms.gyroid offset 0.4 shell 1
+.Pp
+Generate a P surface via its explicit expression:
+.Pp
+.Dl $ cesogen expression 'cos(2pi*x)+cos(2pi*y)+cos(2pi*z)'
 .Pp
 Generate an hourglass-like object:
 .Pp
 .Bd -literal -offset indent
-$ cesogen cylinder scale 1/2 orient 1,0,0 move 0,-1,0 complement \\
-          cylinder scale 1/2 orient 1,0,0 move 0,1,0 complement \\
-          intersection
+$ cesogen -b -1,-1,-1,1,1,1 \\
+          cylinder scale 1/2 orient 1,0,0 move 0,-1,0 \\
+          cylinder scale 1/2 orient 1,0,0 move 0,1,0 \\
+          union complement
+.Ed
+.Pp
+Another way to generate the same object:
+.Pp
+.Bd -literal -offset indent
+$ cesogen -b -1,-1,-1,1,1,1 \\
+          cylinder move 0,-2,0 cylinder move 0,2,0 union \\
+          scale 1/2 orient 1,0,0 complement
 .Ed
 .Sh SEE ALSO
 .Lk https://github.com/jwf23/Equation-Based-Lattice-Structure-Dataset "Various TPMS equations"
