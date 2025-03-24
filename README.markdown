@@ -35,7 +35,7 @@ installed by default in macOS and Windows.
 If curl is missing or of a version earlier than 7.67.0, which is
 possible on various Unix-likes, install it with a variant of
 
-```sh 
+```sh
 apt-get install curl # Debian
 brew install curl    # macOS
 ```
@@ -125,25 +125,25 @@ cesogen tpms.frd offset 0.5 complement
 
 Generate a gyroid shell:
 
-```sh 
+```sh
 cesogen tpms.gyroid shell 1
 ```
 
 And an eccentric version:
 
-```sh 
+```sh
 cesogen tpms.gyroid offset 0.4 shell 1
 ```
 
 Generate a P surface via its explicit expression:
 
-```sh 
+```sh
 cesogen expression 'cos(2pi*x)+cos(2pi*y)+cos(2pi*z)'
 ```
 
 Generate an hourglass-like object:
 
-```sh 
+```sh
 cesogen -b -1,-1,-1,1,1,1 \
         cylinder scale 1/2 orient 1,0,0 move 0,-1,0 \
         cylinder scale 1/2 orient 1,0,0 move 0,1,0 \
@@ -152,7 +152,7 @@ cesogen -b -1,-1,-1,1,1,1 \
 
 Another way to generate the same object:
 
-```sh 
+```sh
 cesogen -b -1,-1,-1,1,1,1 \
         cylinder move 0,-2,0 cylinder move 0,2,0 union \
         scale 1/2 orient 1,0,0 complement
