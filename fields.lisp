@@ -1558,6 +1558,13 @@ If they're missing or NIL, the operations are skipped."
                           (make-array 3 :initial-contents (list u v w)))
                       (angle-between/z vx vy vz)))))))))
 
+;;; A more complicated bounds computation:
+#+(or)
+(union*
+ (move* (orient* (scale* (bounds -1 -1 (-inf) 1 1 (+inf)) 1/2) #(1 0 0)) #(0 -1 0))
+ (move* (orient* (scale* (bounds -1 -1 (-inf) 1 1 (+inf)) 1/2) #(1 0 0)) #(0 1 0)))
+;;; => #<BOUNDS -inf -3/2 (-1/2) +inf 3/2 (1/2)>
+
 ;;;** Primitive shapes
 
 (defsection @primitive-shapes (:title "Primitive shapes")
