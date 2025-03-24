@@ -305,15 +305,15 @@ If they're missing or NIL, the operations are skipped."
 (defun angle-between (x1 y1 z1 x2 y2 z2)
   "Return the angle between (X1, Y1, Z1) and (X2, Y2, Z2)."
   (declare (real x1 y1 z1 x2 y2 z2))
-  (acos (the (float -1 1) (/ (+ (* x1 x2) (* y1 y2) (* z1 z2))
-                             (sqrt (* (+ (* x1 x1) (* y1 y1) (* z1 z1))
-                                      (+ (* x2 x2) (* y2 y2) (* z2 z2))))))))
+  (acos (the (float -1.0 1.0) (/ (+ (* x1 x2) (* y1 y2) (* z1 z2))
+                                 (sqrt (* (+ (* x1 x1) (* y1 y1) (* z1 z1))
+                                          (+ (* x2 x2) (* y2 y2) (* z2 z2))))))))
 
 (declaim (inline angle-between/z))
 (defun angle-between/z (x y z)
   "Return the angle between (X, Y, Z) and (0, 0, 1)."
   (declare (real x y z))
-  (acos (the (float -1 1) (/ z (sqrt (+ (* x x) (* y y) (* z z)))))))
+  (acos (the (float -1.0 1.0) (/ z (sqrt (+ (* x x) (* y y) (* z z)))))))
 
 ;;;** SDF operations
 
