@@ -283,14 +283,14 @@ If they're missing or NIL, the operations are skipped."
 (defun cross/pz (x y z)
   "Return (X, Y, Z) cross (0, 0, 1) as multiple values."
   (declare (real x y z)
-           (ignore z))
+           (#+ecl ignorable #-ecl ignore z))
   (values y (- x) 0))
 
 (declaim (inline cross/zp))
 (defun cross/zp (x y z)
   "Return (0, 0, 1) cross (X, Y, Z) as multiple values."
   (declare (real x y z)
-           (ignore z))
+           (#+ecl ignorable #-ecl ignore z))
   (values (- y) x 0))
 
 ;;; TODO Should probably use HYPOT here too.

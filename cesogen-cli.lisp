@@ -190,17 +190,16 @@
                     (format-bounds nil (spacing grid)))
             (format *error-output* "cesogen: grid dimensions: ~{~A~^ ~}~%"
                     (coerce (dimensions grid) 'list)))
-          (serialize (float-features:with-float-traps-masked (:overflow :invalid)
-                       (contour grid
-                                ;; SDF form can be an escaped function, so
-                                ;; put the explicit (empty) local operations.
-                                (eval `(cesogen/fields::sdf-lambda* (point) ()
-                                         (declare #+sbcl (sb-ext:muffle-conditions sb-ext:compiler-note))
-                                         ,sdf-form))
-                                :method (intern (string-upcase
-                                                 (clingon:getopt cmd :method))
-                                                '#:keyword)))
-                     (pathname (clingon:getopt cmd :output-file))))))))
+          ;; SDF form can be an escaped function, so put the explicit
+          ;; (empty) local operations.
+          (let ((sdf (eval `(cesogen/fields::sdf-lambda* (point) ()
+                              (declare #+sbcl (sb-ext:muffle-conditions sb-ext:compiler-note))
+                              ,sdf-form))))
+            ;; Older versions of Float-Features fail on ECL.
+            (serialize #+sbcl (float-features:with-float-traps-masked (:overflow :invalid)
+                                (contour grid sdf :method :tmc))
+                       #-sbcl (contour grid sdf :method :tmc)
+                       (pathname (clingon:getopt cmd :output-file)))))))))
 
 (defun top-level/command ()
   "Create and return the top-level command."
