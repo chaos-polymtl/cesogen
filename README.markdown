@@ -31,7 +31,7 @@ must download, build and install it manually.
 Cesogen depends on SBCL and various Common Lisp dependencies which may
 be fetched automatically.
 Fetching the dependencies depends on curl and tar, both of which are
-installed by default in macOS and Windows.
+installed by default in Ubuntu, macOS and Windows.
 If curl is missing or of a version earlier than 7.67.0, which is
 possible on various Unix-likes, install it with a variant of
 
@@ -51,7 +51,7 @@ winget install SBCL.SBCL # Windows
 Download and extract the latest commit of Cesogen:
 
 ```sh
-curl https://git.sr.ht/~paulapatience/cesogen/archive/draft.tar.gz | tar -xf-
+curl https://git.sr.ht/~paulapatience/cesogen/archive/draft.tar.gz | tar -xzf-
 ```
 
 From within the extracted directory, fetch the Common Lisp dependencies:
@@ -72,8 +72,9 @@ sbcl --script scripts/build.lisp
 
 On Linux you may also build Cesogen in a container, for which you will
 need [Podman][] and make.
-Cesogen can be built statically, or linked against musl or glibc, with
-one of the following commands:
+Cesogen can be built statically, or linked against musl (for musl-based
+Linux distributions) or glibc (for most Linux distributions, including
+Ubuntu), with one of the following commands:
 
 ```sh
 make container-static
