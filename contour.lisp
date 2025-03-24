@@ -297,7 +297,8 @@ the 3D case)."
                                 (lambda (f) (coerce f 'double-float))
                                 field)))))
     (declare ((simple-array double-float (3)) origin spacing)
-             ((simple-array array-length (3)) dimensions))
+             #-ccl ((simple-array array-length (3)) dimensions)) ; Fails; bug in CCL?
+    #+ccl (check-type dimensions (simple-array array-length (3)))
     (when (functionp field)
       #+(or)
       (format t "~A Precomputing field with grid dimensions ~A~%" (timestamp) dimensions)
@@ -349,8 +350,13 @@ the 3D case)."
                               'mesh:uniform-mesh
                               :origin (map '(vector double-float) #'- origin spacing)
                               :spacing spacing
-                              :dimensions (make-array 3 :element-type 'array-length
-                                                        :initial-contents (list nc nr ns)))
+                              :dimensions
+                              ;; Somehow, these two are of different types when
+                              ;; compiling (but not when interactively evaluating)
+                              ;; with CCL.
+                              #+ccl (coerce (list nc nr ns) '(vector array-length))
+                              #-ccl (make-array 3 :element-type 'array-length
+                                                  :initial-contents (list nc nr ns)))
                              0d0)
            (let ((mesh (mesh:make-triangle-mesh points cells)))
              #+(or)
@@ -363,8 +369,13 @@ the 3D case)."
                           'mesh:uniform-mesh
                           :origin (map '(vector double-float) #'- origin spacing)
                           :spacing spacing
-                          :dimensions (make-array 3 :element-type 'array-length
-                                                    :initial-contents (list nc nr ns)))
+                          :dimensions
+                          ;; Somehow, these two are of different types when
+                          ;; compiling (but not when interactively evaluating)
+                          ;; with CCL.
+                          #+ccl (coerce (list nc nr ns) '(vector array-length))
+                          #-ccl (make-array 3 :element-type 'array-length
+                                              :initial-contents (list nc nr ns)))
                          0d0)
            (mesh:make-triangle-mesh points cells)))
         (:vtk-mc                        ; Implementation of Lorensen's algorithm
@@ -1584,7 +1595,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
          (hvt (make-array 18 :element-type 'double-float))
          #+(or) (cube-id -1))
     (declare ((simple-array double-float (3)) origin spacing)
-             ((simple-array array-length (3)) dimensions)
+             #-ccl ((simple-array array-length (3)) dimensions) ; Fails; bug in CCL?
              (dynamic-extent cube-scalars cube-gradients
                              row-major-index-offsets
                              edge-offsets
@@ -1596,6 +1607,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
              ;; Presumably, since contour index is in [0..3],
              ;; however I have not yet seen an n-contours of 4.
              ((integer 0 4) n-contours))
+    #+ccl (check-type dimensions (simple-array array-length (3)))
     (labels ((add-point-lerp (cube-points cube-gradients l start1 start2)
                ;; Could count the offset manually rather than
                ;; using the fill pointer.
