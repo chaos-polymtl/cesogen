@@ -98,15 +98,19 @@ with otherwise default parameters.")
                   ,(let ((function (uiop:find-symbol* name '#:cesogen/fields)))
                      `(ecase kind
                         (:endoskeleton
-                         (f:make-sdf (f:offset (f:scale #',function scale)
-                                               isovalue)))
+                         (f::sdf-lambda* (point)
+                           (f:scale (f:offset (,function) isovalue)
+                                    scale)))
                         (:exoskeleton
-                         (f:make-sdf (f:offset (f:complement (f:scale #',function scale))
-                                               (- isovalue))))
+                         (f::sdf-lambda* (point)
+                           (f:scale (f:complement
+                                     (f:offset (,function) isovalue))
+                                    scale)))
                         (:shell
-                         (f:make-sdf (f:shell (f:offset (f:scale #',function scale)
-                                                        eccentricity)
-                                              (* 2 isovalue)))))))
+                         (f::sdf-lambda* (point)
+                           (f:scale (f:shell (f:offset (,function) eccentricity)
+                                             (() (* 2 isovalue)))
+                                    scale))))))
 
                 (declaim (ftype (function (&key (:kind (member :endoskeleton
                                                                :exoskeleton
