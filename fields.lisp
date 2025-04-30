@@ -863,9 +863,9 @@ If they're missing or NIL, the operations are skipped."
   (sign 1 :type (or (eql -1) (eql 1)) :read-only t))
 
 (defun infinity (sign)
-  (when (zerop sign)
-    (error "Infinity cannot have zero sign."))
-  (%make-infinity (signum sign)))
+  (cond ((plusp sign) (%make-infinity 1))
+        ((minusp sign) (%make-infinity -1))
+        (t (error "Infinity cannot have zero sign."))))
 
 ;;; (DEFCONSTANT +INF (INFINITY)) would be nice, but requires
 ;;; ALEXANDRIA:DEFINE-CONSTANT.
