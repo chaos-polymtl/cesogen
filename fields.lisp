@@ -1568,20 +1568,20 @@ If they're missing or NIL, the operations are skipped."
 ;;;** Primitive shapes
 
 (defsection @primitive-shapes (:title "Primitive shapes")
-  (sphere function)
+  (ball function)
   (cylinder function)
   (box function))
 
-(define-function-and-compiler-macro sphere (point)
-  "Return the signed distance to the unit sphere from POINT.
-The unit sphere is centered at the origin and has radius 1."
+(define-function-and-compiler-macro ball (point)
+  "Return the signed distance to the unit ball from POINT.
+The unit ball is centered at the origin and has radius 1."
   (a:once-only (point)
     `(- (hypot (aref ,point 0) (aref ,point 1) (aref ,point 2)) 1)))
 
 (declaim (ftype (function (&key (:radius (real 0)) (:center vector) (:real-type t))
                           (values function &optional))
-                sphere*))
-(defun sphere* (&key (radius 1/10) (center #(0 0 0)) (real-type 'real))
+                ball*))
+(defun ball* (&key (radius 1/10) (center #(0 0 0)) (real-type 'real))
   (assert (subtypep real-type 'real) () "~S is not a subtype of REAL." real-type)
   (let* ((irrationalized-real-type (irrationalize-number-type real-type))
          (radius (coerce radius irrationalized-real-type))
@@ -2158,8 +2158,8 @@ The unit cell is of size 1×1×1."
 ;;; We cannot currently pass outer variables that are functions to be
 ;;; treated as a function operation, e.g.:
 ;;;
-;;;   (funcall (let ((f #'sphere)) (sdf-lambda (p) (offset f 1))) #(0 0 0)) ; error
-;;;   (funcall (let ((f #'sphere)) (sdf-lambda (p) (move f #(1 0 0)))) #(0 0 0)) ; function
+;;;   (funcall (let ((f #'ball)) (sdf-lambda (p) (offset f 1))) #(0 0 0)) ; error
+;;;   (funcall (let ((f #'ball)) (sdf-lambda (p) (move f #(1 0 0)))) #(0 0 0)) ; function
 ;;;
 ;;; In particular, it is currently difficult to pass an anonymous SDF
 ;;; lambda to another SDF lambda.
@@ -2171,7 +2171,7 @@ The unit cell is of size 1×1×1."
 ;;; We could special-case CL:FUNCALL, or some other symbol, to treat its
 ;;; argument as a function.
 ;;; This could have been used to handle CL:FUNCTION and CL:QUOTE
-;;; transparently too, as in (FUNCALL #'SPHERE) and (FUNCALL 'SPHERE).
+;;; transparently too, as in (FUNCALL #'BALL) and (FUNCALL 'BALL).
 ;;; It is the most general method.
 ;;;
 ;;; In order to pass anonymous SDF lambdas to an SDF lambda, we could
@@ -2179,8 +2179,8 @@ The unit cell is of size 1×1×1."
 ;;; instead, or specially recognize SDF-LAMBDA as a function form (and
 ;;; while at it, LAMBDA too).
 ;;;
-;;; Actually, there is another way: #'sphere right now is identical to
-;;; (sphere), so maybe we could reuse FUNCTION to detect anonymous
+;;; Actually, there is another way: #'ball right now is identical to
+;;; (ball), so maybe we could reuse FUNCTION to detect anonymous
 ;;; functions.
 ;;; It would just clash with usual Lisp expectations.
 ;;;
@@ -2256,17 +2256,17 @@ The unit cell is of size 1×1×1."
   "Return the SDF corresponding to OPERATION.
 
 ```cl-transcript
-(flet ((sphere1 (x)
+(flet ((ball1 (x)
          (- (sqrt (+ (expt (- (aref x 0) -0.5d0) 2)
                      (expt (- (aref x 1) 0d0) 2)
                      (expt (- (aref x 2) 0d0) 2)))
             1d0))
-       (sphere2 (x)
+       (ball2 (x)
          (- (sqrt (+ (expt (- (aref x 0) 0.5d0) 2)
                      (expt (- (aref x 1) 0d0) 2)
                      (expt (- (aref x 2) 0d0) 2)))
             1d0)))
-  (let ((f (make-sdf (union #'sphere1 #'sphere2))))
+  (let ((f (make-sdf (union #'ball1 #'ball2))))
     (list (funcall f #(0d0 0d0 0d0))
           (funcall f #(-0.5d0 0d0 0d0))
           (funcall f #(0.5d0 0d0 0d0))
@@ -2285,7 +2285,7 @@ The unit cell is of size 1×1×1."
       (labels ((operation-form-p (form) ; not a standard Lisp form, but a special, operation form
                  (and (consp form) (not (null (first form)))))
                (escaped-form-p (form)
-                 ;; Example: (expand-sdf-lambda (p) (offset (sphere) (() (*))))
+                 ;; Example: (expand-sdf-lambda (p) (offset (ball) (() (*))))
                  (and (consp form) (null (first form))
                       (cond ((endp (cddr form)) t)
                             (t (error "Trailing material in escaped ~S." form)))))
@@ -2294,14 +2294,14 @@ The unit cell is of size 1×1×1."
                  (and (operation-form-p form)
                       (notany #'operation-form-p (rest form))
                       (cond
-                        ;; Case: (expand-sdf-lambda (p) (sphere))
+                        ;; Case: (expand-sdf-lambda (p) (ball))
                         ((atom (first form)) t)
                         ;; Cases:
                         ;;
-                        ;;   (let ((f #'sphere)) (expand-sdf-lambda (p) () ((f))))
-                        ;;   (eval `(expand-sdf-lambda (p) () ((,#'sphere))))
-                        ;;   (expand-sdf-lambda (p) () (('sphere)))
-                        ;;   (expand-sdf-lambda (p) () ((#'sphere)))
+                        ;;   (let ((f #'ball)) (expand-sdf-lambda (p) () ((f))))
+                        ;;   (eval `(expand-sdf-lambda (p) () ((,#'ball))))
+                        ;;   (expand-sdf-lambda (p) () (('ball)))
+                        ;;   (expand-sdf-lambda (p) () ((#'ball)))
                         (t (destructuring-bind (name . args) (first form)
                              (unless (endp args)
                                (error "Trailing material in escaped function name ~S." (first form)))
@@ -2318,7 +2318,7 @@ The unit cell is of size 1×1×1."
                (check-higher-order-operation (form)
                  (destructuring-bind (name . args) form
                    (declare (ignore args))
-                   ;; Case: (expand-sdf-lambda (p) (sphere (move)))
+                   ;; Case: (expand-sdf-lambda (p) (ball (move)))
                    (cond ((not (symbolp name))
                           (error "~S detected as higher-order operation but ~S is not a macro name." form name))
                          ((not (fboundp name))
@@ -2376,11 +2376,11 @@ The unit cell is of size 1×1×1."
                   lambda-list))
                (unevaluatable-operation-arg-p (arg)
                  (if (escaped-form-p arg)
-                     ;; Evaluatable: (let ((d 1)) (expand-sdf-lambda (p) (offset (sphere) (() (+ d)))))
-                     ;; Unevaluatable: (expand-sdf-lambda (p d) (offset (sphere) (() (+ d))))
+                     ;; Evaluatable: (let ((d 1)) (expand-sdf-lambda (p) (offset (ball) (() (+ d)))))
+                     ;; Unevaluatable: (expand-sdf-lambda (p d) (offset (ball) (() (+ d))))
                      (some #'lambda-arg-p (collect-free-variables (second arg)))
-                     ;; Evaluatable: (let ((d 1)) (expand-sdf-lambda (p d) (offset (sphere) d)))
-                     ;; Unevaluatable: (expand-sdf-lambda (p d) (offset (sphere) d))
+                     ;; Evaluatable: (let ((d 1)) (expand-sdf-lambda (p d) (offset (ball) d)))
+                     ;; Unevaluatable: (expand-sdf-lambda (p d) (offset (ball) d))
                      (lambda-arg-p arg)))
                ;; Unfortunately, local operations cannot cache intermediate values
                ;; because the point is modified in reverse order,
@@ -2390,9 +2390,9 @@ The unit cell is of size 1×1×1."
                  (destructuring-bind (name . args) form
                    ;; Cases:
                    ;;
-                   ;;   (expand-sdf-lambda (p) ((a sphere) (b a) (a b)) (a)) ; => sphere
-                   ;;   (expand-sdf-lambda (p) ((b a) (a sphere)) (b)) ; => error
-                   ;;   (expand-sdf-lambda (p) ((sphere cylinder) (cylinder sphere)) (union (sphere) (cylinder)))
+                   ;;   (expand-sdf-lambda (p) ((a ball) (b a) (a b)) (a)) ; => ball
+                   ;;   (expand-sdf-lambda (p) ((b a) (a ball)) (b)) ; => error
+                   ;;   (expand-sdf-lambda (p) ((ball cylinder) (cylinder ball)) (union (ball) (cylinder)))
                    ;;   ;; => (union cylinder cylinder)
                    (let ((entry (loop until (endp local-operations)
                                       do (let ((entry (pop local-operations)))
@@ -2401,15 +2401,15 @@ The unit cell is of size 1×1×1."
                      (if (null entry) form
                          (destructuring-bind (name definition) entry
                            (cond ((atom definition)
-                                  ;; Case: (expand-sdf-lambda (p) ((.+ move)) (.+ (sphere) #(1 0 0)))
+                                  ;; Case: (expand-sdf-lambda (p) ((.+ move)) (.+ (ball) #(1 0 0)))
                                   (unless (and (symbolp definition) (not (constantp definition)))
-                                    ;; Case: (expand-sdf-lambda (p) ((.+ t)) (.+ (sphere) #(1 0 0)))
+                                    ;; Case: (expand-sdf-lambda (p) ((.+ t)) (.+ (ball) #(1 0 0)))
                                     (error "~S is not the name of an operation." definition))
                                   (expand-local-operation (cons definition args) local-operations))
                                  (t
-                                  ;; Case: (expand-sdf-lambda (p) ((s (sphere))) (s))
+                                  ;; Case: (expand-sdf-lambda (p) ((s (ball))) (s))
                                   (unless (null args)
-                                    ;; Case: (expand-sdf-lambda (p) ((.+ (move))) (.+ (sphere) #(1 0 0)))
+                                    ;; Case: (expand-sdf-lambda (p) ((.+ (move))) (.+ (ball) #(1 0 0)))
                                     ;;
                                     ;; TODO: Find better name than 'non-alias'.
                                     (error "Non-alias local operations, here ~S, cannot take arguments." name))
@@ -2501,22 +2501,22 @@ The unit cell is of size 1×1×1."
                           (let ((unquoted-args (loop for arg in args
                                                      collect (unquote-operation-arg arg))))
                             (if (atom name)
-                                ;; Case: (expand-sdf-lambda (p) (sphere))
+                                ;; Case: (expand-sdf-lambda (p) (ball))
                                 ``(,',name ,',point ,,@unquoted-args)
                                 (destructuring-bind (name . args*) name
                                   (declare (ignore args*))
                                   (cond ((atom name)
                                          ;; Cases:
                                          ;;
-                                         ;;   (let ((f 'sphere)) (expand-sdf-lambda (p) () ((f)))) ; BUG sphere not quoted
-                                         ;;   (let ((f #'sphere)) (expand-sdf-lambda (p) () ((f))))
+                                         ;;   (let ((f 'ball)) (expand-sdf-lambda (p) () ((f)))) ; BUG ball not quoted
+                                         ;;   (let ((f #'ball)) (expand-sdf-lambda (p) () ((f))))
                                          (let ((name (unquote-free-variables name lambda-list)))
                                            ``(funcall ,,name ,',point ,,@unquoted-args)))
                                         ((eq 'function (first name))
-                                         ;; Case: (expand-sdf-lambda (p) () ((#'sphere)))
+                                         ;; Case: (expand-sdf-lambda (p) () ((#'ball)))
                                          ``(,',(second name) ,',point ,,@unquoted-args))
                                         (t
-                                         ;; Case: (expand-sdf-lambda (p) () (('sphere)))
+                                         ;; Case: (expand-sdf-lambda (p) () (('ball)))
                                          ``(funcall ',',(second name) ,',point ,,@unquoted-args)))))))
                          ;; Insert :COPY-POINT-P only in higher-order operations, because after expanding
                          ;; the escape forms, higher-order operations can be detected only by the presence
@@ -2529,14 +2529,14 @@ The unit cell is of size 1×1×1."
                                   :check-arguments
                                   ,@(loop for arg in args
                                           collect (if (operation-form-p arg) :operation :value))))
-                          ;; One case of many: (expand-sdf-lambda (p) (complement (sphere)))
+                          ;; One case of many: (expand-sdf-lambda (p) (complement (ball)))
                           ``(,',name
                              ,',(if produce-mutation-tree-p :copy-point-p point)
                              ;; Cases (no copy, single leading copy, child copies):
                              ;;
-                             ;;   (expand-sdf-lambda (p) (intersection (sphere) (cylinder)))
-                             ;;   (expand-sdf-lambda (p) (move (scale (sphere) 2) #(1 0 0)))
-                             ;;   (expand-sdf-lambda (p) (intersection (move (sphere) #(-1 0 0)) (move (sphere) #(1 0 0))))
+                             ;;   (expand-sdf-lambda (p) (intersection (ball) (cylinder)))
+                             ;;   (expand-sdf-lambda (p) (move (scale (ball) 2) #(1 0 0)))
+                             ;;   (expand-sdf-lambda (p) (intersection (move (ball) #(-1 0 0)) (move (ball) #(1 0 0))))
                              ,,@(loop with branching-operation-p = (> (count-if #'operation-form-p args) 1)
                                       for arg in args
                                       collect (cond ((operation-form-p arg)
@@ -2583,15 +2583,15 @@ The unit cell is of size 1×1×1."
 (progn
   ;; These should all give the same disassembly, because the two moves are
   ;; converted into a nop, and so the point need not be copied.
-  (disassemble (sdf-lambda* (p) (sphere)))
-  (disassemble (sdf-lambda* (p) (move (move ((#'sphere)) #(0 -1 0)) #(0 1 0))))
+  (disassemble (sdf-lambda* (p) (ball)))
+  (disassemble (sdf-lambda* (p) (move (move ((#'ball)) #(0 -1 0)) #(0 1 0))))
   (disassemble (let ((d1 #(0 -1 0)) (d2 #(0 1 0)))
-                 (sdf-lambda* (p) (move (move ((#'sphere)) d1) d2))))
+                 (sdf-lambda* (p) (move (move ((#'ball)) d1) d2))))
   ;; This one should not, because D1 is non-constant in the lambda.
   (disassemble (let ((d2 #(0 1 0)))
                  (sdf-lambda* (p d1)
                    (declare ((simple-array double-float (3)) d1))
-                   (move (move ((#'sphere)) d1) d2))))
+                   (move (move ((#'ball)) d1) d2))))
 
   nil)
 
@@ -2600,13 +2600,13 @@ The unit cell is of size 1×1×1."
 #+(or)
 (progn
   (funcall (sdf-lambda (point)
-             (move (move (sphere) (() ((lambda () (format t "inner~%") #(0 -1 0)))))
+             (move (move (ball) (() ((lambda () (format t "inner~%") #(0 -1 0)))))
                    (() ((lambda () (format t "outer~%") #(0 1 0))))))
            #(0 0 0))
 
-  (funcall (let ((sphere (lambda (p x) (declare (ignore x)) (sphere p))))
+  (funcall (let ((ball (lambda (p x) (declare (ignore x)) (ball p))))
              (sdf-lambda (point)
-               (move (move ((sphere) (() ((lambda () (format t "super inner~%")))))
+               (move (move ((ball) (() ((lambda () (format t "super inner~%")))))
                            (() ((lambda () (format t "inner~%") #(0 -1 0)))))
                      (() ((lambda () (format t "outer~%") #(0 1 0)))))))
            #(0 0 0))
@@ -3468,9 +3468,9 @@ difference."
 ;;;
 ;;; TODO Hash table?
 (defparameter *sdf-operations*
-  `(("sphere" sphere 0 () ,(bounds -1 -1 -1 1 1 1)) ; 1-sphere of 2-norm
+  `(("ball" ball 0 () ,(bounds -1 -1 -1 1 1 1)) ; 1-ball of 2-norm
     ("cylinder" cylinder 0 () ,(bounds -1 -1 (-inf) 1 1 (+inf)))
-    ("box" box 0 () ,(bounds -1 -1 -1 1 1 1))  ; 1-sphere of infinity norm
+    ("box" box 0 () ,(bounds -1 -1 -1 1 1 1))  ; 1-ball of infinity norm
     ("tpms.gyroid" gyroid 0 ())         ; G alias?
     ("tpms.d" d-surface 0 ())
     ("tpms.p" p-surface 0 ())
@@ -3709,7 +3709,7 @@ difference."
                 ;;   (parse-sdf "box")
                 ;;   (parse-sdf "box complement")
                 ;;   (parse-sdf "box move 1,0,0")
-                ;;   (parse-sdf "sphere cylinder intersection")
+                ;;   (parse-sdf "ball cylinder intersection")
                 ;;   (parse-sdf "complement")
                 (t
                  (assert (not (null operation)))
@@ -3744,7 +3744,7 @@ difference."
 #+(or)
 (progn
   (generate-sdf "box")
-  (parse-sdf "box sphere intersection")
+  (parse-sdf "box ball intersection")
   (parse-sdf "box move 1,0,0")
 
   (parse-sdf "file /home/paul/.cache/cesogen/bunny.off")

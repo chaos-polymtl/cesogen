@@ -151,8 +151,8 @@ for an argument starting with a literal
 The built-in, primitive SDFs are the following:
 .Pp
 .Bl -tag -width "tpms.c-i2ystarstar" -compact
-.It Ic sphere
-Unit sphere.
+.It Ic ball
+Unit ball.
 .It Ic cylinder
 Unit cylinder (infinitely long).
 .It Ic box
@@ -364,7 +364,7 @@ Generate a spherical P surface,
 writing to
 .Pa p.ply :
 .Pp
-.Dl $ cesogen -o p.ply tpms.p sphere intersection
+.Dl $ cesogen -o p.ply tpms.p ball intersection
 .Pp
 Generate a Neovius surface with a smaller cell size and more samples to
 improve the resolution:

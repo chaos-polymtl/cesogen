@@ -284,7 +284,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (generate-hierarchical-cellular-solid
    (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
    (list
-    (f::sdf-lambda* (point) (f:scale (f:sphere) #(5 5 5)))
+    (f::sdf-lambda* (point) (f:scale (f:ball) #(5 5 5)))
     (f::sdf-lambda* (point) (f:scale (f:p-surface) #(4 4 4)))
     (f::sdf-lambda* (point) (f:scale (f:d-surface) #(3.75 3.75 3.75)))
     (f::sdf-lambda* (point) (f:scale (f:gyroid) #(1.25 1.25 1.25))))
@@ -297,7 +297,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
    (mesh:make-uniform-mesh (mesh:bounds (examples:bunny)) :dimensions #(100 100 100))
    (list
     (examples:bunny-function)
-    (f::sdf-lambda* (point) (f:move (f:offset (f:sphere) 70d0) #(-60d0 0d0 100d0)))
+    (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0)))
     (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
     (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25))))))
 
@@ -354,7 +354,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
         (test-serialize-roundtrip (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(100 100 100))
                                   (f::sdf-lambda* (point)
                                     (f:intersection
-                                     (f:scale (f:sphere) #(4 4 4))
+                                     (f:scale (f:ball) #(4 4 4))
                                      (f:scale (f:gyroid) #(4 4 4))))
                                   :n 30)))
 #+(or)
@@ -380,12 +380,12 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                      :enable-tone-mapping t))
 
 #+(or)
-(let ((*default-pathname-defaults* #p"/tmp/cesogen/coarse-sphere-50/"))
+(let ((*default-pathname-defaults* #p"/tmp/cesogen/coarse-ball-50/"))
   (ensure-directories-exist *default-pathname-defaults*)
   (test-serialize-roundtrip (mesh:make-uniform-mesh #(-20 -20 -20 20 20 20) :dimensions #(50 50 50))
                             (f::sdf-lambda* (point)
                               (f:intersection
-                               (f:scale (f:sphere) #(20 20 20))
+                               (f:scale (f:ball) #(20 20 20))
                                (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100))))
                              :n 30))    ; On roundtrip-21 an artifact appears.
 
@@ -436,7 +436,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (setf *serialize-direct-results*
         (test-serialize-direct (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
                                (list (f::sdf-lambda* (point)
-                                       (f:intersection (f:scale (f:sphere) #(5 5 5))
+                                       (f:intersection (f:scale (f:ball) #(5 5 5))
                                                        (f:scale (f:box) #(4 4 4))))
                                      (f::sdf-lambda* (point) (f:scale (f:p-surface) #(4 4 4)))
                                      (f::sdf-lambda* (point) (f:scale (f:d-surface) #(3.75 3.75 3.75)))
@@ -506,7 +506,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 ;;;
 ;;; So data for all successful ones, two plots.
 ;;; Then for figures, the two that succeed.
-;;; Actually, the figures end up with the same wrong distance, i.e., the sphere distances from the beginning.
+;;; Actually, the figures end up with the same wrong distance, i.e., the ball distances from the beginning.
 ;;; That's why the max distances are the same.
 ;;; So the data is pretty pointless, I guess.
 ;;; Aha, no, it's just because I didn't use the box.
@@ -522,7 +522,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (ensure-directories-exist *default-pathname-defaults*)
   (setf *serialize-sequential-results*
         (test-serialize-sequential (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
-                                   (list (f::sdf-lambda* (point) (f:intersection (f:scale (f:sphere) #(5 5 5))
+                                   (list (f::sdf-lambda* (point) (f:intersection (f:scale (f:ball) #(5 5 5))
                                                                                  (f:scale (f:box) #(4 4 4))))
                                          (f::sdf-lambda* (point) (f:scale (f:p-surface) #(4 4 4)))
                                          (f::sdf-lambda* (point) (f:scale (f:d-surface) #(3.75 3.75 3.75)))
@@ -545,7 +545,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 
 (defvar *bunny-experiment-sdfs*
   (list (examples:bunny-function)
-        (f::sdf-lambda* (point) (f:move (f:offset (f:sphere) 70d0) #(-60d0 0d0 100d0)))
+        (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0)))
         (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
         (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25)))))
 
@@ -659,7 +659,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 (let ((*default-pathname-defaults* #p"/tmp/cesogen/asli/"))
   (test-serialize-sequential/asli (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(100 100 100))
                                   (list
-                                   (f::sdf-lambda* (point) (f:scale (f:sphere) #(4 4 4)))
+                                   (f::sdf-lambda* (point) (f:scale (f:ball) #(4 4 4)))
                                    (list :gyroid :cell-size 4d0 :isovalue 0.5d0))))
 
 ;; ASLI does major simplification of mesh.
@@ -726,7 +726,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (compute-combinations
    (mesh:make-uniform-mesh (mesh:bounds (examples:bunny)) :dimensions #(100 100 100))
    (list (examples:bunny-function)
-         (f::sdf-lambda* (point) (f:move (f:offset (f:sphere) 70d0) #(-60d0 0d0 100d0)))
+         (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0)))
          (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
          ;; (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25)))
          )))
@@ -791,7 +791,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 
 ;;;** Debugging SDF combinations
 
-(defvar *bunny-sphere* (f::sdf-lambda* (point) (f:move (f:offset (f:sphere) 70d0) #(-60d0 0d0 100d0))))
+(defvar *bunny-ball* (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0))))
 (defvar *bunny-gyroid* (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100))))
 (defvar *bunny-p-surface* (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25))))
 

@@ -95,7 +95,7 @@ cesogen tpms.gyroid
 Generate a spherical P surface, writing to file p.ply:
 
 ```sh
-cesogen -o p.ply tpms.p sphere intersection
+cesogen -o p.ply tpms.p ball intersection
 ```
 
 Generate a Neovius surface with a smaller cell size and more samples to
