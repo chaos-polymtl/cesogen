@@ -16,6 +16,8 @@
                     (#:f3d #:cesogen/contrib/f3d)
                     (#:tabular #:cesogen/contrib/tabular)
                     (#:a #:alexandria))
+  (:import-from #:cesogen/cli)
+  (:import-from #:float-features)
   (:import-from #:pathname-utils)
   (:import-from #:trivial-benchmark)
   (:import-from #:shasht))
@@ -31,6 +33,13 @@
 
 (defun ensure-pathname-type (pathname type)
   (uiop:subpathname pathname (pathname-name pathname) :type type))
+
+(defun sdf-intersection (function &rest more-functions)
+  (reduce (lambda (a b)
+            (f::sdf-lambda* (point)
+              (f:intersection ((a)) ((b)))))
+          more-functions
+          :initial-value function))
 
 ;;; TODO: Maybe add this to MESH:MAKE-UNIFORM-MESH?
 (defun make-uniform-mesh* (bounds min-dimension)
@@ -176,7 +185,8 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (defvar *results*)
   (setf *results*
         (let* ((mesh (examples:bunny))
-               (bounds (mesh:bounds mesh)))
+               (bounds (mesh:bounds mesh))
+               (mesh-sdf (proximity:distance-function mesh)))
           (contour*-many
            (list (make-uniform-mesh* bounds 30)
                  (make-uniform-mesh* bounds 60)
@@ -184,9 +194,10 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                  ;; (make-uniform-mesh* bounds 120)
                  )
            #+(or) mesh
-           (f:make-sdf (f:intersection (f:dilate (f:scale #'f:gyroid #(100 100 100))
-                                                 0.5d0)
-                                       (f:identity (proximity:distance-function mesh))))))))
+           (f::sdf-lambda* (point)
+             (f:intersection (f:offset (f:scale (f:gyroid) #(100 100 100))
+                                       0.5d0)
+                             ((mesh-sdf))))))))
 
 #+(or)
 (tabular:serialize *dsv-client* *results* *standard-output*
@@ -205,10 +216,12 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
       pathname))
   (defvar *object-function*)
   (defvar *object-bounds*)
-  (let ((mesh (examples:bunny)))
-    (setf *object-function* (f:make-sdf (f:intersection
-                                         (f:dilate (f:scale #'f:gyroid #(100 100 100)) 0.5d0)
-                                         (f:identity (proximity:distance-function mesh))))
+  (let* ((mesh (examples:bunny))
+         (mesh-sdf (proximity:distance-function mesh)))
+    (setf *object-function* (f::sdf-lambda* (point)
+                              (f:intersection
+                               (f:offset (f:scale (f:gyroid) #(100 100 100)) 0.5d0)
+                               ((mesh-sdf))))
           *object-bounds* (mesh:bounds mesh))))
 #+(or)
 (progn (delete-file *object-file*) (makunbound '*object-file*))
@@ -261,7 +274,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
       (contour+export (first functions) "original0.vtk")
       (loop for i from 1 for function in (rest functions) do
         (contour+export function (format nil "original~A.vtk" i))
-        (contour+export (apply #'f:intersection (firstn (1+ i) functions))
+        (contour+export (apply #'sdf-intersection (firstn (1+ i) functions))
                         (format nil "intersection~A.vtk" i))))))
 
 #+(or)                                  ; This is what is in the article. TODO: Conserve it somewhere.
@@ -271,10 +284,10 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (generate-hierarchical-cellular-solid
    (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
    (list
-    (f:scale #'f:sphere #(5 5 5))
-    (f:scale (f:dilate #'f:p-surface 0.0d0) #(4 4 4))
-    (f:scale (f:dilate #'f:d-surface 0.0d0) #(3.75 3.75 3.75))
-    (f:scale (f:dilate #'f:gyroid 0.0d0) #(1.25 1.25 1.25)))
+    (f::sdf-lambda* (point) (f:scale (f:sphere) #(5 5 5)))
+    (f::sdf-lambda* (point) (f:scale (f:p-surface) #(4 4 4)))
+    (f::sdf-lambda* (point) (f:scale (f:d-surface) #(3.75 3.75 3.75)))
+    (f::sdf-lambda* (point) (f:scale (f:gyroid) #(1.25 1.25 1.25))))
    :camera '(:position (25 20 20))))
 
 #+(or)                                  ; Old
@@ -284,9 +297,9 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
    (mesh:make-uniform-mesh (mesh:bounds (examples:bunny)) :dimensions #(100 100 100))
    (list
     (examples:bunny-function)
-    (f:move (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0))
-    (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
-    (f:scale (f:dilate #'f:p-surface 0.3d0) #(25 25 25)))))
+    (f::sdf-lambda* (point) (f:move (f:offset (f:sphere) 70d0) #(-60d0 0d0 100d0)))
+    (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
+    (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25))))))
 
 ;;;** Roundtrip serialization
 
@@ -339,9 +352,10 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (ensure-directories-exist *default-pathname-defaults*)
   (setf *serialize-roundtrip-results*
         (test-serialize-roundtrip (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(100 100 100))
-                                  (f:intersection
-                                   (f:scale #'f:sphere #(4 4 4))
-                                   (f:scale #'f:gyroid #(4 4 4)))
+                                  (f::sdf-lambda* (point)
+                                    (f:intersection
+                                     (f:scale (f:sphere) #(4 4 4))
+                                     (f:scale (f:gyroid) #(4 4 4))))
                                   :n 30)))
 #+(or)
 (tabular:serialize *dsv-client* *serialize-roundtrip-results* *standard-output*
@@ -369,9 +383,10 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 (let ((*default-pathname-defaults* #p"/tmp/cesogen/coarse-sphere-50/"))
   (ensure-directories-exist *default-pathname-defaults*)
   (test-serialize-roundtrip (mesh:make-uniform-mesh #(-20 -20 -20 20 20 20) :dimensions #(50 50 50))
-                             (f:intersection
-                              (f:scale #'f:sphere #(20 20 20))
-                              (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100)))
+                            (f::sdf-lambda* (point)
+                              (f:intersection
+                               (f:scale (f:sphere) #(20 20 20))
+                               (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100))))
                              :n 30))    ; On roundtrip-21 an artifact appears.
 
 ;;;** Direct serialization
@@ -389,7 +404,8 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                               (sqrt (+ (* dx dx) (* dy dy) (* dz dz))))))
     (handler-case
         (loop for raw-function in functions
-              for function = raw-function then (f:intersection raw-function function)
+              for function = raw-function then (f::sdf-lambda* (point)
+                                                 (f:intersection ((raw-function)) ((function))))
               for i from 0
               for stem = (format nil "direct~A" i)
               for vtk = (uiop:subpathname *default-pathname-defaults* stem :type "vtk")
@@ -419,11 +435,12 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (ensure-directories-exist *default-pathname-defaults*)
   (setf *serialize-direct-results*
         (test-serialize-direct (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
-                               (list (f:intersection (f:scale #'f:sphere #(5 5 5))
-                                                     (f:scale #'f:box #(4 4 4)))
-                                     (f:scale (f:dilate #'f:p-surface 0.0d0) #(4 4 4))
-                                     (f:scale (f:dilate #'f:d-surface 0.0d0) #(3.75 3.75 3.75))
-                                     (f:scale (f:dilate #'f:gyroid 0.0d0) #(1.25 1.25 1.25))))))
+                               (list (f::sdf-lambda* (point)
+                                       (f:intersection (f:scale (f:sphere) #(5 5 5))
+                                                       (f:scale (f:box) #(4 4 4))))
+                                     (f::sdf-lambda* (point) (f:scale (f:p-surface) #(4 4 4)))
+                                     (f::sdf-lambda* (point) (f:scale (f:d-surface) #(3.75 3.75 3.75)))
+                                     (f::sdf-lambda* (point) (f:scale (f:gyroid) #(1.25 1.25 1.25)))))))
 
 #+(or)
 (tabular:serialize *dsv-client* *serialize-direct-results* *standard-output*
@@ -447,10 +464,12 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                               (sqrt (+ (* dx dx) (* dy dy) (* dz dz))))))
     (handler-case
         (loop for raw-function in functions
-              for reference = raw-function then (f:intersection raw-function reference)
-              for function = raw-function then (f:intersection raw-function
-                                                               (proximity:distance-function
-                                                                (serdes:deserialize ply)))
+              for reference = raw-function then (f::sdf-lambda* (point)
+                                                  (f:intersection ((raw-function)) ((reference))))
+              for function = raw-function then (let ((mesh-sdf (proximity:distance-function
+                                                                (serdes:deserialize ply))))
+                                                 (f::sdf-lambda* (point)
+                                                   (f:intersection ((raw-function)) ((mesh-sdf)))))
               for i from 0
               for stem = (format nil "sequential~A" i)
               for vtk = (uiop:subpathname *default-pathname-defaults* stem :type "vtk")
@@ -503,11 +522,11 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (ensure-directories-exist *default-pathname-defaults*)
   (setf *serialize-sequential-results*
         (test-serialize-sequential (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
-                                   (list (f:intersection (f:scale #'f:sphere #(5 5 5))
-                                                         (f:scale #'f:box #(4 4 4)))
-                                         (f:scale (f:dilate #'f:p-surface 0.0d0) #(4 4 4))
-                                         (f:scale (f:dilate #'f:d-surface 0.0d0) #(3.75 3.75 3.75))
-                                         (f:scale (f:dilate #'f:gyroid 0.0d0) #(1.25 1.25 1.25))))))
+                                   (list (f::sdf-lambda* (point) (f:intersection (f:scale (f:sphere) #(5 5 5))
+                                                                                 (f:scale (f:box) #(4 4 4))))
+                                         (f::sdf-lambda* (point) (f:scale (f:p-surface) #(4 4 4)))
+                                         (f::sdf-lambda* (point) (f:scale (f:d-surface) #(3.75 3.75 3.75)))
+                                         (f::sdf-lambda* (point) (f:scale (f:gyroid) #(1.25 1.25 1.25)))))))
 
 #+(or)
 (tabular:serialize *dsv-client* *serialize-sequential-results* *standard-output*
@@ -526,9 +545,9 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 
 (defvar *bunny-experiment-sdfs*
   (list (examples:bunny-function)
-        (f:move (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0))
-        (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
-        (f:scale (f:dilate #'f:p-surface 0.3d0) #(25 25 25))))
+        (f::sdf-lambda* (point) (f:move (f:offset (f:sphere) 70d0) #(-60d0 0d0 100d0)))
+        (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
+        (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25)))))
 
 (defvar *timer* (benchmark:make-timer))
 
@@ -549,7 +568,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (uiop:with-temporary-file (:pathname pathname :type "ply")
     (reduce (lambda (f g)
               (serdes:serialize
-               (contour:contour grid (f:make-sdf (f:intersection f g)))
+               (contour:contour grid (f::sdf-lambda* (point) (f:intersection ((f)) ((g)))))
                pathname)
               (proximity:distance-function (serdes:deserialize pathname)))
             functions :initial-value function)))
@@ -582,7 +601,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                        (with-metric-sampling ((benchmark:real-time) :n 1)
                          (setf function (apply intersection sdfs)
                                mesh (contour:contour grid function))))))
-               (print-mesh-info (add-distances mesh (apply #'f:intersection sdfs))
+               (print-mesh-info (add-distances mesh (apply #'sdf-intersection sdfs))
                                 real-time name)
                (serdes:serialize mesh (output-file (concatenate 'string name ".vtk"))
                                  ;; TODO: Change to :BINARY when implemented.
@@ -593,7 +612,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
     (contour-and-report (list (first my-sdfs)) #'identity "original")
     (loop for i from 2 upto (length my-sdfs)
           for sdfs = (subseq my-sdfs 0 i)
-          do (contour-and-report sdfs #'f:intersection (format nil "direct-~A" i)))
+          do (contour-and-report sdfs #'sdf-intersection (format nil "direct-~A" i)))
     (loop for i from 2 upto (length my-sdfs)
           for sdfs = (subseq my-sdfs 0 i)
           do (contour-and-report sdfs (a:curry #'sequential-intersection grid)
@@ -603,7 +622,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (uiop:with-temporary-file (:pathname pathname :type "ply")
     (reduce (lambda (f g)
               (serdes:serialize
-               (contour:contour grid (f:intersection f g))
+               (contour:contour grid (f::sdf-lambda* (point) (f:intersection ((f)) ((g)))))
                pathname)
               (proximity:distance-function (serdes:deserialize pathname)))
             functions :initial-value function)))
@@ -640,7 +659,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 (let ((*default-pathname-defaults* #p"/tmp/cesogen/asli/"))
   (test-serialize-sequential/asli (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(100 100 100))
                                   (list
-                                   (f:scale #'f:sphere #(4 4 4))
+                                   (f::sdf-lambda* (point) (f:scale (f:sphere) #(4 4 4)))
                                    (list :gyroid :cell-size 4d0 :isovalue 0.5d0))))
 
 ;; ASLI does major simplification of mesh.
@@ -660,7 +679,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
     grid
     (sequential-intersection*
      grid (examples:bunny-function)
-     (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))))
+     (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))))
    #p"/tmp/seq.vtk"
    :format :text))
 
@@ -669,9 +688,11 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (serdes:serialize
    (contour-with-distances
     grid
-    (f:intersection
-     (examples:bunny-function)
-     (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))))
+    (let ((bunny-sdf (examples:bunny-function)))
+      (f::sdf-lambda* (point)
+        (f:intersection
+         ((bunny-sdf))
+         (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100))))))
    #p"/tmp/direct.vtk"
    :format :text))
 
@@ -705,9 +726,9 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (compute-combinations
    (mesh:make-uniform-mesh (mesh:bounds (examples:bunny)) :dimensions #(100 100 100))
    (list (examples:bunny-function)
-         (f:move (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0))
-         (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
-         ;; (f:scale (f:dilate #'f:p-surface 0.3d0) #(25 25 25))
+         (f::sdf-lambda* (point) (f:move (f:offset (f:sphere) 70d0) #(-60d0 0d0 100d0)))
+         (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
+         ;; (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25)))
          )))
 
 ;;; FIXME In the sequential experiment, there are artifacts that appear.
@@ -720,11 +741,11 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
     (compute-combinations
      (mesh:make-uniform-mesh (mesh:bounds (examples:bunny)) :dimensions #(50 50 50))
      (list (examples:bunny-function)
-           (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
-           (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
-           (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
-           (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))
-           (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100))))))
+           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
+           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
+           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
+           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
+           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))))))
 
 #+(or)
 (progn
@@ -770,9 +791,9 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 
 ;;;** Debugging SDF combinations
 
-(defvar *bunny-sphere* (f:move (f:dilate #'f:sphere 70d0) #(-60d0 0d0 100d0)))
-(defvar *bunny-gyroid* (f:scale (f:dilate #'f:gyroid 0.5d0) #(100 100 100)))
-(defvar *bunny-p-surface* (f:scale (f:dilate #'f:p-surface 0.3d0) #(25 25 25)))
+(defvar *bunny-sphere* (f::sdf-lambda* (point) (f:move (f:offset (f:sphere) 70d0) #(-60d0 0d0 100d0))))
+(defvar *bunny-gyroid* (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100))))
+(defvar *bunny-p-surface* (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25))))
 
 ;;;* Example figures
 
@@ -793,20 +814,20 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                     ((:iwp-surface :lidinoid :frd-surface) 0.65d0)
                     (:octo-surface 0.1d0)
                     (t 0.35d0)))
-        (grid #(0 0 0 2 2 2))
+        (grid #(-1 -1 -1 1 1 1))
         (dimensions (case tpms-kind
                       ((:iwp-surface :neovius :cy-surface :lidinoid :frd-surface)
                        #(85 85 85))
                       (t #(60 60 60))))
         (tpms-name (serapeum:drop-suffix "-surface"
                                          (string-downcase (string tpms-kind))))
-        (tpms-fun (find-symbol (symbol-name tpms-kind) '#:cesogen/fields))
+        (tpms-fun (fdefinition (find-symbol (symbol-name tpms-kind) '#:cesogen/fields)))
         (*default-pathname-defaults* (asdf:system-relative-pathname
                                       "cesogen" "papers/cesogen/fig/showcase/")))
     (ensure-directories-exist *default-pathname-defaults*)
     (let ((pathname (uiop:merge-pathnames* (format nil "endo-~A.ply" tpms-name))))
       (serdes:serialize (contour:contour (mesh:make-uniform-mesh grid :dimensions dimensions)
-                                         (f:dilate tpms-fun isovalue))
+                                         (f::sdf-lambda* (point) (f:offset ((tpms-fun)) isovalue)))
                         pathname)
       (f3d:render pathname
                   :output (ensure-pathname-type pathname "png")
@@ -818,7 +839,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                   :enable-tone-mapping t))
     (let ((pathname (uiop:merge-pathnames* (format nil "shell-~A.ply" tpms-name))))
       (serdes:serialize (contour:contour (mesh:make-uniform-mesh grid :dimensions dimensions)
-                                         (f:shell tpms-fun (* 2 isovalue)))
+                                         (f::sdf-lambda* (point) (f:shell ((tpms-fun)) (() (* 2 isovalue)))))
                         pathname)
       (f3d:render pathname
                   :output (ensure-pathname-type pathname "png")
@@ -829,41 +850,51 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                   :enable-ambient-occlusion t
                   :enable-tone-mapping t))))
 
+;; armadillo-realtime 16.859882s
+;; armadillo-realtime 31.783773s
 #+(or)
 (progn
   (cesogen/examples:download-armadillo)
-  (let* ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "papers/cesogen/fig/"))
-         (bounds (cesogen/mesh:bounds (cesogen/examples:armadillo)))
-         (model (cesogen/examples:armadillo-function))
-         (tpms #'cesogen/fields:octo-surface)
-         (spacing #(2 2 2))
-         (scaling #(15 15 15))
-         (grid (mesh:make-uniform-mesh bounds :spacing spacing)))
+  (let ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "papers/cesogen/fig/"))
+        (tpms #'cesogen/fields:octo-surface))
     (ensure-directories-exist *default-pathname-defaults*)
-    (let ((pathname (uiop:merge-pathnames* "octo-armadillo.ply")))
-      (let ((real0 (get-internal-real-time)))
-        (serdes:serialize (contour:contour grid (f:intersection (f:scale tpms scaling) model))
-                          pathname)
-        (format t "armadillo-realtime ~,6Fs~%" (/ (- (get-internal-real-time) real0)
-                                                  internal-time-units-per-second)))
-      (f3d:render pathname
-                  :output (ensure-pathname-type pathname "png")
-                  :show-background nil
-                  :window-resolution #(800 800)
-                  :camera (list :position #(-200d0 100d0 -400d0))
-                  :enable-ambient-occlusion t
-                  :enable-tone-mapping t))
-    #+(or)
-    (let ((pathname (uiop:merge-pathnames* "octo-for-armadillo.ply")))
-      (serdes:serialize (contour:contour grid (f:scale tpms scaling))
-                        pathname)
-      (f3d:render pathname
-                  :output (ensure-pathname-type pathname "png")
-                  :show-background nil
-                  :window-resolution #(800 800)
-                  :camera (list :position #(-200d0 100d0 -400d0))
-                  :enable-ambient-occlusion t
-                  :enable-tone-mapping t))
+    (loop for samples in (list (expt 90 3) (expt 120 3))
+          for scale in (list 15 7.5d0)
+          for pathname in (list (uiop:merge-pathnames* "octo-armadillo-15.ply")
+                                (uiop:merge-pathnames* "octo-armadillo-7p5.ply"))
+          for for-pathname in (list (uiop:merge-pathnames* "octo-for-armadillo-15.ply")
+                                    (uiop:merge-pathnames* "octo-for-armadillo-7p5.ply"))
+          do (let* ((real0 (get-internal-real-time))
+                    (mesh (serdes:deserialize (cesogen/examples:download-armadillo)))
+                    (mesh-sdf (proximity:distance-function mesh))
+                    (bounds (cesogen/mesh:bounds mesh))
+                    (grid (mesh:make-uniform-mesh bounds :dimensions (cesogen/cli::distribute-samples samples bounds))))
+               (serdes:serialize (float-features:with-float-traps-masked (:overflow :invalid)
+                                   (contour:contour grid (f::sdf-lambda* (point)
+                                                           (f:intersection (f:scale ((tpms)) scale) ((mesh-sdf))))))
+                                 pathname)
+               (format t "armadillo-realtime ~,6Fs~%" (/ (- (get-internal-real-time) real0)
+                                                         internal-time-units-per-second)))
+             (f3d:render pathname
+                         :output (ensure-pathname-type pathname "png")
+                         :show-background nil
+                         :window-resolution #(800 800)
+                         :camera (list :position #(-200d0 100d0 -400d0))
+                         :enable-ambient-occlusion t
+                         :enable-tone-mapping t)
+          #+(or)
+            (progn
+              (serdes:serialize (float-features:with-float-traps-masked (:overflow :invalid)
+                                  (contour:contour grid (f::sdf-lambda* (point)
+                                                          (f:scale ((tpms)) scale))))
+                                for-pathname)
+              (f3d:render for-pathname
+                          :output (ensure-pathname-type for-pathname "png")
+                          :show-background nil
+                          :window-resolution #(800 800)
+                          :camera (list :position #(-200d0 100d0 -400d0))
+                          :enable-ambient-occlusion t
+                          :enable-tone-mapping t)))
     (f3d:render (cesogen/examples:download-armadillo)
                 :output (uiop:merge-pathnames* "armadillo.png")
                 :show-background nil
@@ -872,43 +903,53 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                 :enable-ambient-occlusion t
                 :enable-tone-mapping t)))
 
+;; bunny-realtime 1.882987s
+;; bunny-realtime 4.416969s
 #+(or)
 (progn
   (cesogen/examples:download-bunny)
-  (let* ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "papers/cesogen/fig/"))
-         (bounds (cesogen/mesh:bounds (cesogen/examples:bunny)))
-         (model (cesogen/examples:bunny-function))
-         (tpms #'cesogen/fields:neovius)
-         (spacing #(2 2 2))
-         (scaling #(15 15 15))
-         (grid (mesh:make-uniform-mesh bounds :spacing spacing)))
+  (let ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "papers/cesogen/fig/"))
+        (tpms #'cesogen/fields:neovius))
     (ensure-directories-exist *default-pathname-defaults*)
-    (let ((pathname (uiop:merge-pathnames* "neovius-bunny.ply")))
-      (let ((real0 (get-internal-real-time)))
-        (serdes:serialize (contour:contour grid (f:intersection (f:scale tpms scaling) model))
-                          pathname)
-        (format t "bunny-realtime ~,6Fs~%" (/ (- (get-internal-real-time) real0)
-                                              internal-time-units-per-second)))
-      (f3d:render pathname
-                  :output (ensure-pathname-type pathname "png")
-                  :show-background nil
-                  :up-direction :+z
-                  :window-resolution #(800 800)
-                  :camera (list :position #(-200d0 -500d0 300d0))
-                  :enable-ambient-occlusion t
-                  :enable-tone-mapping t))
-    #+(or)
-    (let ((pathname (uiop:merge-pathnames* "neovius-for-bunny.ply")))
-      (serdes:serialize (contour:contour grid (f:scale tpms scaling))
-                        pathname)
-      (f3d:render pathname
-                  :output (ensure-pathname-type pathname "png")
-                  :show-background nil
-                  :up-direction :+z
-                  :window-resolution #(800 800)
-                  :camera (list :position #(-200d0 -500d0 300d0))
-                  :enable-ambient-occlusion t
-                  :enable-tone-mapping t))
+    (loop for samples in (list (expt 90 3) (expt 120 3))
+          for scale in (list 15 7.5d0)
+          for pathname in (list (uiop:merge-pathnames* "neovius-bunny-15.ply")
+                                (uiop:merge-pathnames* "neovius-bunny-7p5.ply"))
+          for for-pathname in (list (uiop:merge-pathnames* "neovius-for-bunny-15.ply")
+                                    (uiop:merge-pathnames* "neovius-for-bunny-7p5.ply"))
+          do (let* ((real0 (get-internal-real-time))
+                    (mesh (serdes:deserialize (cesogen/examples:download-bunny)))
+                    (mesh-sdf (proximity:distance-function mesh))
+                    (bounds (cesogen/mesh:bounds mesh))
+                    (grid (mesh:make-uniform-mesh bounds :dimensions (cesogen/cli::distribute-samples samples bounds))))
+               (serdes:serialize (float-features:with-float-traps-masked (:overflow :invalid)
+                                   (contour:contour grid (f::sdf-lambda* (point)
+                                                           (f:intersection (f:scale ((tpms)) scale) ((mesh-sdf))))))
+                                 pathname)
+               (format t "bunny-realtime ~,6Fs~%" (/ (- (get-internal-real-time) real0)
+                                                     internal-time-units-per-second)))
+             (f3d:render pathname
+                         :output (ensure-pathname-type pathname "png")
+                         :show-background nil
+                         :up-direction :+z
+                         :window-resolution #(800 800)
+                         :camera (list :position #(-200d0 -500d0 300d0))
+                         :enable-ambient-occlusion t
+                         :enable-tone-mapping t)
+          #+(or)
+            (progn
+              (serdes:serialize (float-features:with-float-traps-masked (:overflow :invalid)
+                                  (contour:contour grid (f::sdf-lambda* (point)
+                                                          (f:scale ((tpms)) scale))))
+                                for-pathname)
+              (f3d:render for-pathname
+                          :output (ensure-pathname-type for-pathname "png")
+                          :show-background nil
+                          :up-direction :+z
+                          :window-resolution #(800 800)
+                          :camera (list :position #(-200d0 -500d0 300d0))
+                          :enable-ambient-occlusion t
+                          :enable-tone-mapping t)))
     (f3d:render (cesogen/examples:download-bunny)
                 :output (uiop:merge-pathnames* "bunny.png")
                 :show-background nil
@@ -919,8 +960,107 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                 :enable-tone-mapping t)))
 
 #+(or)
-(let ((*default-pathname-defaults* (asdf:system-relative-pathname
-                                    "cesogen" "paper-results/plots/20250125/")))
+(progn
+  (let ((*default-pathname-defaults* #P"/home/paul/polymtl/phd/cellul-solid-gener-results/data/filling/")
+        (tpms #'cesogen/fields:octo-surface))
+    (ensure-directories-exist *default-pathname-defaults*)
+    (loop for samples in (list (expt 80 3) (expt 120 3))
+          for scale in (list 9d-3 3d-3)
+          for pathname in (list (uiop:merge-pathnames* "acorn-octo-9e-3.ply")
+                                (uiop:merge-pathnames* "acorn-octo-3e-3.ply"))
+          for for-pathname in (list (uiop:merge-pathnames* "octo-9e-3.ply")
+                                    (uiop:merge-pathnames* "octo-3e-3.ply"))
+          do (let* ((real0 (get-internal-real-time))
+                    (mesh (serdes:deserialize (uiop:merge-pathnames* "acorn.obj")))
+                    (mesh-sdf (proximity:distance-function mesh))
+                    (bounds (cesogen/mesh:bounds mesh))
+                    (grid (mesh:make-uniform-mesh bounds :dimensions (cesogen/cli::distribute-samples samples bounds))))
+               (serdes:serialize (float-features:with-float-traps-masked (:overflow :invalid)
+                                   (contour:contour grid (f::sdf-lambda* (point)
+                                                           (f:intersection (f:scale ((tpms)) scale) ((mesh-sdf))))))
+                                 pathname)
+               (format t "acorn-realtime ~,6Fs~%" (/ (- (get-internal-real-time) real0)
+                                                     internal-time-units-per-second)))
+             (f3d:render pathname
+                         :output (ensure-pathname-type pathname "png")
+                         :show-background nil
+                         :window-resolution #(800 800)
+                         :camera (list :position #(0.05d0 0.05d0 0.1d0))
+                         :enable-ambient-occlusion t
+                         :enable-tone-mapping t)
+          #+(or)
+            (progn
+              (serdes:serialize (float-features:with-float-traps-masked (:overflow :invalid)
+                                  (contour:contour grid (f::sdf-lambda* (point)
+                                                          (f:scale ((tpms)) scale))))
+                                for-pathname)
+              (f3d:render for-pathname
+                          :output (ensure-pathname-type for-pathname "png")
+                          :show-background nil
+                          :window-resolution #(800 800)
+                          :camera (list :position #(0.05d0 0.05d0 0.1d0))
+                          :enable-ambient-occlusion t
+                          :enable-tone-mapping t)))
+    (f3d:render (uiop:merge-pathnames* "acorn.obj")
+                :output (uiop:merge-pathnames* "acorn.png")
+                :show-background nil
+                :window-resolution #(800 800)
+                :camera (list :position #(0.05d0 0.05d0 0.1d0))
+                :enable-ambient-occlusion t
+                :enable-tone-mapping t)))
+
+#+(or)
+(progn
+  (let ((*default-pathname-defaults* #P"/home/paul/polymtl/phd/cellul-solid-gener-results/data/filling/")
+        (tpms #'cesogen/fields:neovius))
+    (ensure-directories-exist *default-pathname-defaults*)
+    (loop for samples in (list (expt 80 3) (expt 120 3))
+          for scale in (list 6.5d-2 3d-2)
+          for pathname in (list (uiop:merge-pathnames* "baluster-neovius-6p5e-2.ply")
+                                (uiop:merge-pathnames* "baluster-neovius-3e-2.ply"))
+          for for-pathname in (list (uiop:merge-pathnames* "neovius-6p5e-2.ply")
+                                    (uiop:merge-pathnames* "neovius-3e-2.ply"))
+          do (let* ((real0 (get-internal-real-time))
+                    (mesh (serdes:deserialize (uiop:merge-pathnames* "baluster.obj")))
+                    (mesh-sdf (proximity:distance-function mesh))
+                    (bounds (cesogen/mesh:bounds mesh))
+                    (grid (mesh:make-uniform-mesh bounds :dimensions (cesogen/cli::distribute-samples samples bounds))))
+               (serdes:serialize (float-features:with-float-traps-masked (:overflow :invalid)
+                                   (contour:contour grid (f::sdf-lambda* (point)
+                                                           (f:intersection (f:scale ((tpms)) scale) ((mesh-sdf))))))
+                                 pathname)
+               (format t "baluster-realtime ~,6Fs~%" (/ (- (get-internal-real-time) real0)
+                                                        internal-time-units-per-second)))
+             (f3d:render pathname
+                         :output (ensure-pathname-type pathname "png")
+                         :show-background nil
+                         :window-resolution #(800 800)
+                         :camera (list :position #(0.5d0 0.5d0 0.75d0))
+                         :enable-ambient-occlusion t
+                         :enable-tone-mapping t)
+          #+(or)
+            (progn
+              (serdes:serialize (float-features:with-float-traps-masked (:overflow :invalid)
+                                  (contour:contour grid (f::sdf-lambda* (point)
+                                                          (f:scale ((tpms)) scale))))
+                                for-pathname)
+              (f3d:render for-pathname
+                          :output (ensure-pathname-type for-pathname "png")
+                          :show-background nil
+                          :window-resolution #(800 800)
+                          :camera (list :position #(0.5d0 0.5d0 0.75d0))
+                          :enable-ambient-occlusion t
+                          :enable-tone-mapping t)))
+    (f3d:render (uiop:merge-pathnames* "baluster.obj")
+                :output (uiop:merge-pathnames* "baluster.png")
+                :show-background nil
+                :window-resolution #(800 800)
+                :camera (list :position #(0.5d0 0.5d0 0.75d0))
+                :enable-ambient-occlusion t
+                :enable-tone-mapping t)))
+
+#+(or)
+(let ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "paper-results/plots/20250125/")))
   (loop for i in '(1 3 6)
         do (f3d:render (uiop:merge-pathnames* (format nil "k~D-s0p05-n100.ply" i))
                        :output (uiop:merge-pathnames* (format nil "k~D-s0p05-n100-mesh.png" i))
@@ -932,26 +1072,34 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                        :enable-tone-mapping t)))
 
 #+(or)
-(let* ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "paper-results/plots/20250125/"))
+(let ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "paper-results/data/20250402/")))
+  (loop for name in '("gyroid" "iwp-surface" "frd-surface")
+        do (f3d:render (uiop:merge-pathnames* (format nil "~A.ply" name))
+                       :output (uiop:merge-pathnames* (format nil "~A-mesh.png" name))
+                       :show-background nil
+                       :up-direction :+z
+                       :window-resolution #(800 800)
+                       :camera (list :position #(7.5d0 5.5d0 4.5d0))
+                       :enable-ambient-occlusion t
+                       :enable-tone-mapping t)))
+
+#+(or)
+(let* ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "paper-results/data/20250402/"))
        (pathname (uiop:merge-pathnames* "hourglass.ply")))
   (serdes:serialize
    (cesogen:contour
-    (cesogen:make-uniform-mesh #(-1d0 -1d0 -1d0 1d0 1d0 1d0)
-                               :spacing (vector 0.05d0 0.05d0 0.05d0))
-    (cesogen:make-sdf
-     (cesogen:intersection
-      (cesogen:complement
-       (cesogen:move
-        (cesogen:rotate
-         (cesogen:scale #'cesogen:cylinder #(0.5d0 0.5d0 0.5d0))
-         #(0d0 1d0 0d0) (/ pi 2))
-        #(0d0 -1d0 0d0)))
-      (cesogen:complement
-       (cesogen:move
-        (cesogen:rotate
-         (cesogen:scale #'cesogen:cylinder #(0.5d0 0.5d0 0.5d0))
-         #(0d0 1d0 0d0) (/ pi 2))
-        #(0d0 1d0 0d0))))))
+    (cesogen:make-uniform-mesh #(-1d0 -1d0 -1d0 1d0 1d0 1d0) :dimensions (vector 40 40 40))
+    (cesogen/fields::sdf-lambda* (point)
+      (cesogen:intersection
+       (cesogen:box)
+       (cesogen:complement
+        (cesogen:orient
+         (cesogen:scale
+          (cesogen:union
+           (cesogen:move (cesogen:cylinder) #(0d0 -2d0 0d0))
+           (cesogen:move (cesogen:cylinder) #(0d0 2d0 0d0)))
+          1/2)
+         #(1 0 0))))))
    pathname)
   (f3d:render pathname
               :output (ensure-pathname-type pathname "png")
