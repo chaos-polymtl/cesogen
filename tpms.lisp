@@ -9,7 +9,6 @@
   (:documentation "TPMS-like solids.
 See @CESOGEN-TPMS.")
   (:use #:common-lisp)
-  (:local-nicknames (#:a #:alexandria))
   (:import-from #:introspect-environment)
   (:import-from #:mgl-pax))
 (in-package #:cesogen/tpms)
@@ -133,30 +132,33 @@ If they're missing or NIL, the operations are skipped."
   ;; possibly because the body could contain side effects.
   ;; However, this macro will normally be used from within
   ;; DEFINE-FUNCTION-AND-COMPILER-MACRO, which does constant-fold.
-  (let ((element-type (vector-element-type point env)))
-    (a:once-only (point)
-      (a:with-gensyms (x y z)
-        (let* ((vars (remove-duplicates vars))
-               (want-x (loop for var in vars thereis (find #\x (string-downcase (string var)))))
-               (want-y (loop for var in vars thereis (find #\y (string-downcase (string var)))))
-               (want-z (loop for var in vars thereis (find #\z (string-downcase (string var)))))
-               (var-exprs (loop for var in vars collect (trig-var-to-expr var x y z)))
-               ;; Prevent +TAU+ from converting everything to DOUBLE-FLOAT.
-               (tau (and element-type (not (eq element-type t))
-                         (coerce +tau+ (irrationalize-number-type element-type))))
-               (tau-x (or tau `(coerce +tau+ (irrationalize-number-type (type-of (aref ,point 0))))))
-               (tau-y (or tau `(coerce +tau+ (irrationalize-number-type (type-of (aref ,point 1))))))
-               (tau-z (or tau `(coerce +tau+ (irrationalize-number-type (type-of (aref ,point 2)))))))
-          `(let* (,@(if want-x `((,x (* ,tau-x (aref ,point 0)))) '())
-                  ,@(if want-y `((,y (* ,tau-y (aref ,point 1)))) '())
-                  ,@(if want-z `((,z (* ,tau-z (aref ,point 2)))) '())
-                  ;; Another possible optimization is to bind (* 2 X),
-                  ;; (* 2 Y), etc., if they are repeated.
-                  ;; But that may not be worth it, if it even actually
-                  ;; improves performance.
-                  ,@(loop for var in vars for expr in var-exprs
-                          collect `(,var ,expr)))
-             ,@body))))))
+  (let* ((element-type (vector-element-type point env))
+         (point-var (gensym (string 'point)))
+         (x-var (gensym (string 'x)))
+         (y-var (gensym (string 'y)))
+         (z-var (gensym (string 'z)))
+         (vars (remove-duplicates vars))
+         (want-x (loop for var in vars thereis (find #\x (string-downcase (string var)))))
+         (want-y (loop for var in vars thereis (find #\y (string-downcase (string var)))))
+         (want-z (loop for var in vars thereis (find #\z (string-downcase (string var)))))
+         (var-exprs (loop for var in vars collect (trig-var-to-expr var x-var y-var z-var)))
+         ;; Prevent +TAU+ from converting everything to DOUBLE-FLOAT.
+         (tau (and element-type (not (eq element-type t))
+                   (coerce +tau+ (irrationalize-number-type element-type))))
+         (tau-x (or tau `(coerce +tau+ (irrationalize-number-type (type-of (aref ,point-var 0))))))
+         (tau-y (or tau `(coerce +tau+ (irrationalize-number-type (type-of (aref ,point-var 1))))))
+         (tau-z (or tau `(coerce +tau+ (irrationalize-number-type (type-of (aref ,point-var 2)))))))
+    `(let* ((,point-var ,point)
+            ,@(if want-x `((,x-var (* ,tau-x (aref ,point-var 0)))) '())
+            ,@(if want-y `((,y-var (* ,tau-y (aref ,point-var 1)))) '())
+            ,@(if want-z `((,z-var (* ,tau-z (aref ,point-var 2)))) '())
+            ;; Another possible optimization is to bind (* 2 X),
+            ;; (* 2 Y), etc., if they are repeated.
+            ;; But that may not be worth it, if it even actually
+            ;; improves performance.
+            ,@(loop for var in vars for expr in var-exprs
+                    collect `(,var ,expr)))
+       ,@body)))
 
 ;;;** TPMS-like SDFs
 ;;;
