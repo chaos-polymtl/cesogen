@@ -9,7 +9,6 @@
   (:documentation "TPMS-like solids.
 See @CESOGEN-TPMS.")
   (:use #:common-lisp)
-  (:import-from #:introspect-environment)
   (:import-from #:mgl-pax))
 (in-package #:cesogen/tpms)
 
@@ -25,47 +24,6 @@ See @CESOGEN-TPMS.")
   (@tpms-sdfs pax:section))
 
 ;;;* Implementation
-;;;** Macros
-
-(defconstant +tau+ (* 2 pi)
-  "Circle constant τ (equal to 2π).")
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun vector-element-type (v &optional env)
-    "Return the element type of vector V.
-It is determined from the declared type of V.
-If V is not a symbol, or if its element type cannot be determined,
-return NIL."
-    (unless (symbolp v)
-      (return-from vector-element-type nil))
-    (let ((type #+clasp nil
-                #-clasp (introspect-environment:variable-type v env)))
-      (when (or (null type) (eq type t))
-        (return-from vector-element-type nil))
-      (assert (subtypep type 'vector))
-      (if (not (listp type)) nil
-          (let ((element-type (second type)))
-            (if (or (null element-type)
-                    (eq element-type '*))
-                nil
-                element-type)))))
-
-  ;; For converting values before calling irrational and transcendental
-  ;; functions, to ensure the functions return floats and not rationals.
-  ;;
-  ;; See <https://www.cs.cmu.edu/Groups/AI/html/cltl/clm/node126.html>
-  ;; and <https://novaspec.org/cl/12_1_Number_Concepts#sec_12_1_3_3>.
-  (defun irrationalize-number-type (type)
-    "Convert subtypes of RATIONAL within TYPE to SINGLE-FLOAT."
-    (cond
-      ((subtypep type 'complex)
-       (let ((complex-part-type (and (listp type) (second type))))
-         (if complex-part-type
-             `(complex ,(irrationalize-number-type complex-part-type))
-             type)))
-      ((subtypep type 'rational) '#.(type-of (sin 1))) ; (SIN 0) could be an integer.
-      ((subtypep type 'number) type)
-      (t (error "~S is not a subtype of NUMBER." type)))))
 
 ;;; HERE.
 ;;; May need to recheck irrationalize and its comment depending on how I
@@ -79,22 +37,21 @@ return NIL."
 ;;; SIDIFUN/3D does not yet need a second arithmetic operation.
 ;;; FIXME Name
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun trig-var-to-expr (var x y z)
+  (defun trig-var-to-expr (string x y z)
     "
 
 ```cl
-(trig-var-to-expr 'sx)     ; => (SIN X)
-(trig-var-to-expr 'cx)     ; => (COS X)
-(trig-var-to-expr 's2x)    ; => (SIN (* 2 X))
-(trig-var-to-expr 'c2x)    ; => (COS (* 2 X))
-(trig-var-to-expr 'sx+y)   ; => (SIN (+ X Y))
-(trig-var-to-expr 'cx-y)   ; => (COS (- X Y))
-(trig-var-to-expr 's2x+y)  ; => (SIN (+ (* 2 X) Y))
-(trig-var-to-expr 'cx-2y)  ; => (COS (- X (* 2 Y)))
-(trig-var-to-expr 's2x+2y) ; => (SIN (+ (* 2 X) (* 2 Y)))
+(trig-var-to-expr \"sx\")     ; => (SIN X)
+(trig-var-to-expr \"cx\")     ; => (COS X)
+(trig-var-to-expr \"s2x\")    ; => (SIN (* 2 X))
+(trig-var-to-expr \"c2x\")    ; => (COS (* 2 X))
+(trig-var-to-expr \"sx+y\")   ; => (SIN (+ X Y))
+(trig-var-to-expr \"cx-y\")   ; => (COS (- X Y))
+(trig-var-to-expr \"s2x+y\")  ; => (SIN (+ (* 2 X) Y))
+(trig-var-to-expr \"cx-2y\")  ; => (COS (- X (* 2 Y)))
+(trig-var-to-expr \"s2x+2y\") ; => (SIN (+ (* 2 X) (* 2 Y)))
 ```"
-    (let ((string (string-downcase (string var)))
-          (index 0)
+    (let ((index 0)
           (trig nil) (a nil) (u nil) (arith nil) (b nil) (v nil))
       (setf trig (ecase (char string index)
                    (#\s 'sin) (#\c 'cos)))
@@ -122,41 +79,32 @@ return NIL."
              (au+bv (if (null arith) au `(,arith ,au ,bv))))
         `(,trig ,au+bv)))))
 
-(defmacro with-trig ((point &rest vars) &body body &environment env)
+(defmacro with-trig ((point &rest vars) &body body)
   "Bind the results of trigonometric operations.
 X, Y and Z are specified in turns.
 SIN-X, SIN-Y, SIN-Z, etc., are symbols that name variables to which the
 results of the corresponding trigonometric operations are bound.
 If they're missing or NIL, the operations are skipped."
-  ;; If the point is constant, SBCL does not constant-fold the body,
-  ;; possibly because the body could contain side effects.
-  ;; However, this macro will normally be used from within
-  ;; DEFINE-FUNCTION-AND-COMPILER-MACRO, which does constant-fold.
-  (let* ((element-type (vector-element-type point env))
-         (point-var (gensym (string 'point)))
+  (let* ((point-var (gensym (string 'point)))
          (x-var (gensym (string 'x)))
          (y-var (gensym (string 'y)))
          (z-var (gensym (string 'z)))
          (vars (remove-duplicates vars))
-         (want-x (loop for var in vars thereis (find #\x (string-downcase (string var)))))
-         (want-y (loop for var in vars thereis (find #\y (string-downcase (string var)))))
-         (want-z (loop for var in vars thereis (find #\z (string-downcase (string var)))))
-         (var-exprs (loop for var in vars collect (trig-var-to-expr var x-var y-var z-var)))
-         ;; Prevent +TAU+ from converting everything to DOUBLE-FLOAT.
-         (tau (and element-type (not (eq element-type t))
-                   (coerce +tau+ (irrationalize-number-type element-type))))
-         (tau-x (or tau `(coerce +tau+ (irrationalize-number-type (type-of (aref ,point-var 0))))))
-         (tau-y (or tau `(coerce +tau+ (irrationalize-number-type (type-of (aref ,point-var 1))))))
-         (tau-z (or tau `(coerce +tau+ (irrationalize-number-type (type-of (aref ,point-var 2)))))))
+         (var-strings (loop for var in vars collect (string-downcase (string var))))
+         (want-x (loop for string in var-strings thereis (find #\x string)))
+         (want-y (loop for string in var-strings thereis (find #\y string)))
+         (want-z (loop for string in var-strings thereis (find #\z string)))
+         (var-exprs (loop for string in var-strings collect (trig-var-to-expr string x-var y-var z-var))))
     `(let* ((,point-var ,point)
-            ,@(if want-x `((,x-var (* ,tau-x (aref ,point-var 0)))) '())
-            ,@(if want-y `((,y-var (* ,tau-y (aref ,point-var 1)))) '())
-            ,@(if want-z `((,z-var (* ,tau-z (aref ,point-var 2)))) '())
+            ,@(if want-x `((,x-var (* (aref ,point-var 0) (float ,(* 2 pi) (aref ,point-var 0))))) '())
+            ,@(if want-y `((,y-var (* (aref ,point-var 1) (float ,(* 2 pi) (aref ,point-var 1))))) '())
+            ,@(if want-z `((,z-var (* (aref ,point-var 2) (float ,(* 2 pi) (aref ,point-var 2))))) '())
             ;; Another possible optimization is to bind (* 2 X),
             ;; (* 2 Y), etc., if they are repeated.
             ;; But that may not be worth it, if it even actually
             ;; improves performance.
-            ,@(loop for var in vars for expr in var-exprs
+            ,@(loop for var in vars
+                    for expr in var-exprs
                     collect `(,var ,expr)))
        ,@body)))
 
