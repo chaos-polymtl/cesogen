@@ -24,61 +24,74 @@ See @CESOGEN-TPMS.")
   (@tpms-sdfs pax:section))
 
 ;;;* Implementation
+;;;** Helpers
 
-;;; HERE.
-;;; May need to recheck irrationalize and its comment depending on how I
-;;; implement the SDFs. and possibly vector-element-type, may need to say that it accepts only vector types.
-;;; so what, parse the symbol, generate the list for it, then check if
-;;; the list was already initialized.
-;;; TODO Oh if irrationalize is just to not change the type, then first, I can probably
-;;; just drop it, it's just for tau. and second, I can skip the complex part,
-;;; since complex-double * complex is fine (or is it?).
-;;; TODO When Pratt parsing is implemented, can apply it here.
-;;; SIDIFUN/3D does not yet need a second arithmetic operation.
-;;; FIXME Name
+;;; FIXME Name, docstring? Only one binary arithmetic operation supported.
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun trig-var-to-expr (string x y z)
+  (defun trig-expression (string x y z)
     "
 
 ```cl
-(trig-var-to-expr \"sx\")     ; => (SIN X)
-(trig-var-to-expr \"cx\")     ; => (COS X)
-(trig-var-to-expr \"s2x\")    ; => (SIN (* 2 X))
-(trig-var-to-expr \"c2x\")    ; => (COS (* 2 X))
-(trig-var-to-expr \"sx+y\")   ; => (SIN (+ X Y))
-(trig-var-to-expr \"cx-y\")   ; => (COS (- X Y))
-(trig-var-to-expr \"s2x+y\")  ; => (SIN (+ (* 2 X) Y))
-(trig-var-to-expr \"cx-2y\")  ; => (COS (- X (* 2 Y)))
-(trig-var-to-expr \"s2x+2y\") ; => (SIN (+ (* 2 X) (* 2 Y)))
+(trig-expression \"sx\" 'x 'y 'z)     ; => (SIN X)
+(trig-expression \"cx\" 'x 'y 'z)     ; => (COS X)
+(trig-expression \"s2x\" 'x 'y 'z)    ; => (SIN (* 2 X))
+(trig-expression \"c2x\" 'x 'y 'z)    ; => (COS (* 2 X))
+(trig-expression \"sx+y\" 'x 'y 'z)   ; => (SIN (+ X Y))
+(trig-expression \"cx-y\" 'x 'y 'z)   ; => (COS (- X Y))
+(trig-expression \"s2x+y\" 'x 'y 'z)  ; => (SIN (+ (* 2 X) Y))
+(trig-expression \"cx-2y\" 'x 'y 'z)  ; => (COS (- X (* 2 Y)))
+(trig-expression \"s2x+2y\" 'x 'y 'z) ; => (SIN (+ (* 2 X) (* 2 Y)))
 ```"
-    (let ((index 0)
-          (trig nil) (a nil) (u nil) (arith nil) (b nil) (v nil))
-      (setf trig (ecase (char string index)
-                   (#\s 'sin) (#\c 'cos)))
-      (incf index)
-      (when (digit-char-p (char string index))
-        (multiple-value-bind (integer end)
-            (parse-integer string :start index :junk-allowed t)
-          (setf a integer index end)))
-      (setf u (ecase (char string index)
-                (#\x x) (#\y y) (#\z z)))
-      (incf index)
-      (when (< index (length string))
-        (setf arith (ecase (char string index)
-                      (#\+ '+) (#\- '-)))
-        (incf index)
-        (when (digit-char-p (char string index))
-          (multiple-value-bind (integer end)
-              (parse-integer string :start index :junk-allowed t)
-            (setf b integer index end)))
-        (setf v (ecase (char string index)
-                  (#\x x) (#\y y) (#\z z)))
-        (incf index))
-      (let* ((au (if (null a) u `(* ,a ,u)))
-             (bv (if (null b) v `(* ,b ,v)))
-             (au+bv (if (null arith) au `(,arith ,au ,bv))))
-        `(,trig ,au+bv)))))
+    (flet ((trig-from-char (char)
+             (ecase char
+               (#\s 'sin)
+               (#\c 'cos)))
+           (arith-from-char (char)
+             (ecase char
+               (#\+ '+)
+               (#\- '-)))
+           (var-from-char (char)
+             (ecase char
+               (#\x x)
+               (#\y y)
+               (#\z z))))
+      (let ((index 0)
+            (length (length string)))
+        (labels ((morep ()
+                   (< index length))
+                 (peek ()
+                   (if (morep) (char string index) nil))
+                 (consume ()
+                   (if (morep) (prog1 (char string index) (incf index)) nil))
+                 (consume-integer ()
+                   (multiple-value-bind (integer end)
+                       (parse-integer string :start index :junk-allowed t)
+                     (setf index end)
+                     integer)))
+          (let ((trig nil)
+                (a nil)
+                (u nil)
+                (arith nil)
+                (b nil)
+                (v nil))
+            (setf trig (trig-from-char (consume)))
+            (when (digit-char-p (peek))
+              (setf a (consume-integer)))
+            (setf u (var-from-char (consume)))
+            (when (morep)
+              (setf arith (arith-from-char (consume)))
+              (when (digit-char-p (peek))
+                (setf b (consume-integer)))
+              (setf v (var-from-char (consume))))
+            (assert (>= index length))
+            (let* ((au (if (null a) u `(* ,a ,u)))
+                   (bv (cond ((null arith) nil)
+                             ((null b) v)
+                             (t `(* ,b ,v))))
+                   (au+bv (if (null arith) au `(,arith ,au ,bv))))
+              `(,trig ,au+bv))))))))
 
+;;; TODO: Fix docstring, maybe better name.
 (defmacro with-trig ((point &rest vars) &body body)
   "Bind the results of trigonometric operations.
 X, Y and Z are specified in turns.
@@ -94,7 +107,7 @@ If they're missing or NIL, the operations are skipped."
          (want-x (loop for string in var-strings thereis (find #\x string)))
          (want-y (loop for string in var-strings thereis (find #\y string)))
          (want-z (loop for string in var-strings thereis (find #\z string)))
-         (var-exprs (loop for string in var-strings collect (trig-var-to-expr string x-var y-var z-var))))
+         (var-exprs (loop for string in var-strings collect (trig-expression string x-var y-var z-var))))
     `(let* ((,point-var ,point)
             ,@(if want-x `((,x-var (* (aref ,point-var 0) (float ,(* 2 pi) (aref ,point-var 0))))) '())
             ,@(if want-y `((,y-var (* (aref ,point-var 1) (float ,(* 2 pi) (aref ,point-var 1))))) '())
