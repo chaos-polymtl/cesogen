@@ -180,55 +180,32 @@ If they're missing or NIL, the operations are skipped."
 
 (pax:defsection @tpms-sdfs (:title "TPMS-like SDFs")
   (gyroid function)
-  (d-surface function)
-  (p-surface function)
-  (iwp-surface function)
+  (d function)
+  (p function)
+  (iwp function)
   (neovius function)
-  (cy-surface function)
+  (c-y function)
   (lidinoid function)
-  (octo-surface function)
-  (frd-surface function)
-  (s-surface function)
-  (p+cp-surface function)
+  (octo function)
+  (frd function)
+  (s function)
+  (p-plus-c-p function)
   (split-p function)
-  (f-surface function)
-  (cd-surface function)
-  (gp-surface function)
-  (gp2-surface function)
-  (dp-surface function)
-  (k-surface function)
-  (cs-surface function)
-  (y-surface function)
-  (pmy-surface function)
-  (cpmy-surface function)
-  (c-i2-y**-surface function)
-  (w-surface function)
-  (q*-surface function)
-  (cg-surface function)
+  (f function)
+  (c-d function)
+  (gprime function)
+  (gprime2 function)
+  (dprime function)
+  (k function)
+  (c-s function)
+  (y function)
+  (pmy function)
+  (c-pmy function)
+  (c-i2ystarstar function)
+  (w function)
+  (qstar function)
+  (c-g function)
   (slotted-p function))
-
-;;; cg-surface
-;;; sp-spp-surface
-;;; hpp-r-tp-rp
-;;; c-i2-y**
-;;; p+cp
-;;; cpmy-surface
-;;; cs-surface
-;;; c-clp
-;;; cs
-;;; cclp-surface
-;;;
-;;; FIXME
-;;; hmm there is a kp surface, so using p for prime is not a great idea.
-;;; also, what about clp being like c(lp)?
-;;; make it convenient for cli access, e.g., cesogen gyroid c-g c-s c-pmy
-;;; complementary-g
-;;; complementary-s
-;;; complementary-pmy
-;;;
-;;; maybe gprime2
-;;; gprime-surface
-;;; gprimeprime
 
 (define-function-and-compiler-macro gyroid (point)
   "Evaluate Schoen's G (gyroid) surface at POINT.
@@ -237,20 +214,20 @@ The unit cell is of size 1×1×1."
                       cx cy cz)
      (+ (* cx sy) (* cy sz) (* cz sx))))
 
-(define-function-and-compiler-macro d-surface (point)
+(define-function-and-compiler-macro d (point)
   "Evaluate Schwarz's D (diamond) surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz
                       cx cy cz)
      (+ (* sx sy sz) (* cx sy cz) (* cy sz cx) (* cz sx cy))))
 
-(define-function-and-compiler-macro p-surface (point)
+(define-function-and-compiler-macro p (point)
   "Evaluate Schwarz's P (primitive) surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point cx cy cz)
      (+ cx cy cz)))
 
-(define-function-and-compiler-macro iwp-surface (point)
+(define-function-and-compiler-macro iwp (point)
   "Evaluate Schoen's I-WP surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point cx cy cz c2x c2y c2z)
@@ -263,7 +240,7 @@ The unit cell is of size 1×1×1."
   `(with-trig (,point cx cy cz)
      (+ (* 4 cx cy cz) (* 3 (+ cx cy cz)))))
 
-(define-function-and-compiler-macro cy-surface (point)
+(define-function-and-compiler-macro c-y (point)
   "Evaluate the Fischer-Koch C(Y) surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz s2x s2y s2z
@@ -280,7 +257,7 @@ The unit cell is of size 1×1×1."
         (- (+ (* c2x c2y) (* c2y c2z) (* c2z c2x)))
         3/10)))
 
-(define-function-and-compiler-macro octo-surface (point)
+(define-function-and-compiler-macro octo (point)
   "Evaluate Schoen's O,C-TO surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point cx cy cz)
@@ -288,21 +265,21 @@ The unit cell is of size 1×1×1."
         (* -2/5 (+ cx cy cz))
         1/4)))
 
-(define-function-and-compiler-macro frd-surface (point)
+(define-function-and-compiler-macro frd (point)
   "Evaluate Schoen's F-RD surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point cx cy cz c2x c2y c2z)
      (+ (* 8 cx cy cz) (* c2x c2y c2z)
         (- (+ (* c2x c2y) (* c2y c2z) (* c2z c2x))))))
 
-(define-function-and-compiler-macro s-surface (point)
+(define-function-and-compiler-macro s (point)
   "Evaluate the Fischer-Koch S surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz
                       cx cy cz c2x c2y c2z)
      (+ (* c2x sy cz) (* c2y sz cx) (* c2z sx cy))))
 
-(define-function-and-compiler-macro p+cp-surface (point)
+(define-function-and-compiler-macro p-plus-c-p (point)
   "Evaluate the P+C(P) surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point cx cy cz c2x c2y c2z c3x c3y c3z)
@@ -322,13 +299,13 @@ The unit cell is of size 1×1×1."
         (* -1/5 (+ (* c2x c2y) (* c2y c2z) (* c2z c2x)))
         (* -2/5 (+ c2x c2y c2z)))))
 
-(define-function-and-compiler-macro f-surface (point)
+(define-function-and-compiler-macro f (point)
   "Evaluate the F surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point cx cy cz)
      (* cx cy cz)))
 
-(define-function-and-compiler-macro cd-surface (point)
+(define-function-and-compiler-macro c-d (point)
   "Evaluate Schoen's C(D) surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sz s3z sx+y s3x-y sx-3y
@@ -337,14 +314,14 @@ The unit cell is of size 1×1×1."
         (* cx+3y cz) (* sx-3y sz)
         (* cx-y c3z) (* sx+y (- s3z)))))
 
-(define-function-and-compiler-macro gp-surface (point)
+(define-function-and-compiler-macro gprime (point)
   "Evaluate the G′ surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz s2x s2y s2z
                       cx cy cz)
      (+ (* s2x cy sz) (* s2y cz sx) (* s2z cx sy) 32/100)))
 
-(define-function-and-compiler-macro gp2-surface (point)
+(define-function-and-compiler-macro gprime2 (point)
   "Evaluate the G′₂ surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz s2x s2y s2z
@@ -352,7 +329,7 @@ The unit cell is of size 1×1×1."
      (+ (* 5 (+ (* s2x cy sz) (* s2y cz sx) (* s2z cx sy)))
         (* c2x c2y) (* c2y c2z) (* c2z c2x))))
 
-(define-function-and-compiler-macro dp-surface (point)
+(define-function-and-compiler-macro dprime (point)
   "Evaluate the D′ surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz s2x s2y s2z
@@ -361,7 +338,7 @@ The unit cell is of size 1×1×1."
         (* -1/2 (+ (* s2x s2y) (* s2y s2z) (* s2z s2x)))
         -1/5)))
 
-(define-function-and-compiler-macro k-surface (point)
+(define-function-and-compiler-macro k (point)
   "Evaluate Karcher's K surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point cx cy cz c2x c2y c2z)
@@ -369,7 +346,7 @@ The unit cell is of size 1×1×1."
         (* -2/5 (+ c2x c2y c2z))
         1/5)))
 
-(define-function-and-compiler-macro cs-surface (point)
+(define-function-and-compiler-macro c-s (point)
   "Evaluate the C(S) surface at POINT.
 The unit cell is of size 1×1×1.
 
@@ -381,7 +358,7 @@ the same as the P surface."
         (* 2 (+ (* s2x cy s3z) (* s2y cz s3x) (* s2z cx s3y)
                 (* s2x c3y sz) (* s2y c3z sx) (* s2z c3x sy))))))
 
-(define-function-and-compiler-macro y-surface (point)
+(define-function-and-compiler-macro y (point)
   "Evaluate the Fischer-Koch Y surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz s2x s2y s2z
@@ -389,21 +366,21 @@ The unit cell is of size 1×1×1."
      (+ (* sx sy sz) (* cx s2y) (* cy s2z) (* cz s2x)
         (* cx cy cz) (* s2x sy) (* s2y sz) (* s2z sx))))
 
-(define-function-and-compiler-macro pmy-surface (point)
+(define-function-and-compiler-macro pmy (point)
   "Evaluate the ±Y surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz s2x s2y s2z
                       cx cy cz)
      (+ (* 2 cx cy cz) (* s2x sy) (* s2y sz) (* s2z sx))))
 
-(define-function-and-compiler-macro cpmy-surface (point)
+(define-function-and-compiler-macro c-pmy (point)
   "Evaluate the C(±Y) surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz s2x s2y s2z
                       cx cy cz)
      (+ (* -2 cx cy cz) (* s2x sy) (* s2y sz) (* s2z sx))))
 
-(define-function-and-compiler-macro c-i2-y**-surface (point)
+(define-function-and-compiler-macro c-i2ystarstar (point)
   "Evaluate the C(I₂-Y**) surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz s2x s2y s2z
@@ -411,14 +388,14 @@ The unit cell is of size 1×1×1."
      (+ (* 2 (* s2x cy sz) (* s2y cz sx) (* s2z cx sy))
         (* c2x c2y) (* c2y c2z) (* c2z c2x))))
 
-(define-function-and-compiler-macro w-surface (point)
+(define-function-and-compiler-macro w (point)
   "Evaluate the W surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point cx cy cz c2x c2y c2z)
      (- (+ (* c2x cy) (* c2y cz) (* c2z cx))
         (+ (* cx c2y) (* cy c2z) (* cz c2x)))))
 
-(define-function-and-compiler-macro q*-surface (point)
+(define-function-and-compiler-macro qstar (point)
   "Evaluate the Q* surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sz cx cy cz cx-y)
@@ -427,7 +404,7 @@ The unit cell is of size 1×1×1."
         (- (* (sqrt 3) sz (- cx-y cx)))
         (* cx-y cz))))
 
-(define-function-and-compiler-macro cg-surface (point)
+(define-function-and-compiler-macro c-g (point)
   "Evaluate the C(G) surface at POINT.
 The unit cell is of size 1×1×1."
   `(with-trig (,point sx sy sz s3x s3y s3z

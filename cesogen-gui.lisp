@@ -96,31 +96,31 @@
       (ltk:wm-title ltk:*tk* "Cesogen")
       (let* ((cellular-solid-kind (make-instance 'ltk:combobox
                                                  :values '("gyroid"
-                                                           "d-surface"
-                                                           "p-surface"
-                                                           "iwp-surface"
+                                                           "d"
+                                                           "p"
+                                                           "iwp"
                                                            "neovius"
-                                                           "cy-surface"
+                                                           "c-y"
                                                            "lidinoid"
-                                                           "octo-surface"
-                                                           "frd-surface"
-                                                           "s-surface"
-                                                           "p+cp-surface"
+                                                           "octo"
+                                                           "frd"
+                                                           "s"
+                                                           "p-plus-c-p"
                                                            "split-p"
-                                                           "f-surface"
-                                                           "cd-surface"
-                                                           "gp-surface"
-                                                           "gp2-surface"
-                                                           "dp-surface"
-                                                           "k-surface"
-                                                           "cs-surface"
-                                                           "y-surface"
-                                                           "pmy-surface"
-                                                           "cpmy-surface"
-                                                           "c-i2-y**-surface"
-                                                           "w-surface"
-                                                           "q*-surface"
-                                                           "cg-surface"
+                                                           "f"
+                                                           "c-d"
+                                                           "gprime"
+                                                           "gprime2"
+                                                           "dprime"
+                                                           "k"
+                                                           "c-s"
+                                                           "y"
+                                                           "pmy"
+                                                           "c-pmy"
+                                                           "c-i2ystarstar"
+                                                           "w"
+                                                           "qstar"
+                                                           "c-g"
                                                            "slotted-p")
                                                  :text "gyroid"
                                                  ;; :state :readonly
@@ -227,58 +227,58 @@
 (run)
 
 (defparameter *cellular-solid-kinds* '(:gyroid
-                                       :d-surface
-                                       :p-surface
-                                       :iwp-surface
+                                       :d
+                                       :p
+                                       :iwp
                                        :neovius
-                                       :cy-surface
+                                       :c-y
                                        :lidinoid
-                                       :octo-surface
-                                       :frd-surface
-                                       :s-surface
-                                       :p+cp-surface
+                                       :octo
+                                       :frd
+                                       :s
+                                       :p-plus-c-p
                                        :split-p
-                                       :f-surface
-                                       :cd-surface
-                                       :gp-surface
-                                       :gp2-surface
-                                       :dp-surface
-                                       :k-surface
-                                       :cs-surface
-                                       :y-surface
-                                       :pmy-surface
-                                       :cpmy-surface
-                                       :c-i2-y**-surface
-                                       :w-surface
-                                       :q*-surface
-                                       :cg-surface
+                                       :f
+                                       :c-d
+                                       :gprime
+                                       :gprime2
+                                       :dprime
+                                       :k
+                                       :c-s
+                                       :y
+                                       :pmy
+                                       :c-pmy
+                                       :c-i2ystarstar
+                                       :w
+                                       :qstar
+                                       :c-g
                                        :slotted-p
                                        :shell-gyroid
-                                       :shell-d-surface
-                                       :shell-p-surface
-                                       :shell-iwp-surface
+                                       :shell-d
+                                       :shell-p
+                                       :shell-iwp
                                        :shell-neovius
-                                       :shell-cy-surface
+                                       :shell-c-y
                                        :shell-lidinoid
-                                       :shell-octo-surface
-                                       :shell-frd-surface
-                                       :shell-s-surface
-                                       :shell-p+cp-surface
+                                       :shell-octo
+                                       :shell-frd
+                                       :shell-s
+                                       :shell-p-plus-c-p
                                        :shell-split-p
-                                       :shell-f-surface
-                                       :shell-cd-surface
-                                       :shell-gp-surface
-                                       :shell-gp2-surface
-                                       :shell-dp-surface
-                                       :shell-k-surface
-                                       :shell-cs-surface
-                                       :shell-y-surface
-                                       :shell-pmy-surface
-                                       :shell-cpmy-surface
-                                       :shell-c-i2-y**-surface
-                                       :shell-w-surface
-                                       :shell-q*-surface
-                                       :shell-cg-surface
+                                       :shell-f
+                                       :shell-c-d
+                                       :shell-gprime
+                                       :shell-gprime2
+                                       :shell-dprime
+                                       :shell-k
+                                       :shell-c-s
+                                       :shell-y
+                                       :shell-pmy
+                                       :shell-c-pmy
+                                       :shell-c-i2ystarstar
+                                       :shell-w
+                                       :shell-qstar
+                                       :shell-c-g
                                        :shell-slotted-p))
 
 (defclass screen (glfw:screen) ())

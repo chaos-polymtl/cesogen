@@ -286,8 +286,8 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
    (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
    (list
     (f::sdf-lambda* (point) (f:scale (f:ball) #(5 5 5)))
-    (f::sdf-lambda* (point) (f:scale (tpms:p-surface) #(4 4 4)))
-    (f::sdf-lambda* (point) (f:scale (tpms:d-surface) #(3.75 3.75 3.75)))
+    (f::sdf-lambda* (point) (f:scale (tpms:p) #(4 4 4)))
+    (f::sdf-lambda* (point) (f:scale (tpms:d) #(3.75 3.75 3.75)))
     (f::sdf-lambda* (point) (f:scale (tpms:gyroid) #(1.25 1.25 1.25))))
    :camera '(:position (25 20 20))))
 
@@ -300,7 +300,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
     (examples:bunny-function)
     (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0)))
     (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
-    (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p-surface) 0.3d0) #(25 25 25))))))
+    (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p) 0.3d0) #(25 25 25))))))
 
 ;;;** Roundtrip serialization
 
@@ -439,8 +439,8 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                                (list (f::sdf-lambda* (point)
                                        (f:intersection (f:scale (f:ball) #(5 5 5))
                                                        (f:scale (f:box) #(4 4 4))))
-                                     (f::sdf-lambda* (point) (f:scale (tpms:p-surface) #(4 4 4)))
-                                     (f::sdf-lambda* (point) (f:scale (tpms:d-surface) #(3.75 3.75 3.75)))
+                                     (f::sdf-lambda* (point) (f:scale (tpms:p) #(4 4 4)))
+                                     (f::sdf-lambda* (point) (f:scale (tpms:d) #(3.75 3.75 3.75)))
                                      (f::sdf-lambda* (point) (f:scale (tpms:gyroid) #(1.25 1.25 1.25)))))))
 
 #+(or)
@@ -525,8 +525,8 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
         (test-serialize-sequential (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
                                    (list (f::sdf-lambda* (point) (f:intersection (f:scale (f:ball) #(5 5 5))
                                                                                  (f:scale (f:box) #(4 4 4))))
-                                         (f::sdf-lambda* (point) (f:scale (tpms:p-surface) #(4 4 4)))
-                                         (f::sdf-lambda* (point) (f:scale (tpms:d-surface) #(3.75 3.75 3.75)))
+                                         (f::sdf-lambda* (point) (f:scale (tpms:p) #(4 4 4)))
+                                         (f::sdf-lambda* (point) (f:scale (tpms:d) #(3.75 3.75 3.75)))
                                          (f::sdf-lambda* (point) (f:scale (tpms:gyroid) #(1.25 1.25 1.25)))))))
 
 #+(or)
@@ -548,7 +548,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
   (list (examples:bunny-function)
         (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0)))
         (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
-        (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p-surface) 0.3d0) #(25 25 25)))))
+        (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p) 0.3d0) #(25 25 25)))))
 
 (defvar *timer* (benchmark:make-timer))
 
@@ -729,7 +729,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
    (list (examples:bunny-function)
          (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0)))
          (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
-         ;; (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p-surface) 0.3d0) #(25 25 25)))
+         ;; (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p) 0.3d0) #(25 25 25)))
          )))
 
 ;;; FIXME In the sequential experiment, there are artifacts that appear.
@@ -794,39 +794,35 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 
 (defvar *bunny-ball* (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0))))
 (defvar *bunny-gyroid* (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100))))
-(defvar *bunny-p-surface* (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p-surface) 0.3d0) #(25 25 25))))
+(defvar *bunny-p* (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p) 0.3d0) #(25 25 25))))
 
 ;;;* Example figures
 
 #+(or)
-(asdf:load-system "serapeum")
-#+(or)
 (dolist (tpms-kind '(:gyroid
-                     :d-surface
-                     :p-surface
-                     :iwp-surface
+                     :d
+                     :p
+                     :iwp
                      :neovius
-                     :cy-surface
+                     :c-y
                      :lidinoid
-                     :octo-surface
-                     :frd-surface))
+                     :octo
+                     :frd))
   (let ((camera-position #(7.5d0 5.5d0 4.5d0))
         (isovalue (case tpms-kind
-                    ((:iwp-surface :lidinoid :frd-surface) 0.65d0)
-                    (:octo-surface 0.1d0)
+                    ((:iwp :lidinoid :frd) 0.65d0)
+                    (:octo 0.1d0)
                     (t 0.35d0)))
         (grid #(-1 -1 -1 1 1 1))
         (dimensions (case tpms-kind
-                      ((:iwp-surface :neovius :cy-surface :lidinoid :frd-surface)
+                      ((:iwp :neovius :c-y :lidinoid :frd)
                        #(85 85 85))
                       (t #(60 60 60))))
-        (tpms-name (serapeum:drop-suffix "-surface"
-                                         (string-downcase (string tpms-kind))))
         (tpms-fun (fdefinition (find-symbol (symbol-name tpms-kind) '#:cesogen/tpms)))
         (*default-pathname-defaults* (asdf:system-relative-pathname
                                       "cesogen" "papers/cesogen/fig/showcase/")))
     (ensure-directories-exist *default-pathname-defaults*)
-    (let ((pathname (uiop:merge-pathnames* (format nil "endo-~A.ply" tpms-name))))
+    (let ((pathname (uiop:merge-pathnames* (format nil "endo-~(~A~).ply" tpms-kind))))
       (serdes:serialize (contour:contour (mesh:make-uniform-mesh grid :dimensions dimensions)
                                          (f::sdf-lambda* (point) (f:offset ((tpms-fun)) isovalue)))
                         pathname)
@@ -838,7 +834,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                   :camera (list :position camera-position)
                   :enable-ambient-occlusion t
                   :enable-tone-mapping t))
-    (let ((pathname (uiop:merge-pathnames* (format nil "shell-~A.ply" tpms-name))))
+    (let ((pathname (uiop:merge-pathnames* (format nil "shell-~(~A~).ply" tpms-kind))))
       (serdes:serialize (contour:contour (mesh:make-uniform-mesh grid :dimensions dimensions)
                                          (f::sdf-lambda* (point) (f:shell ((tpms-fun)) (() (* 2 isovalue)))))
                         pathname)
@@ -857,7 +853,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 (progn
   (cesogen/examples:download-armadillo)
   (let ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "papers/cesogen/fig/"))
-        (tpms #'cesogen/tpms:octo-surface))
+        (tpms #'cesogen/tpms:octo))
     (ensure-directories-exist *default-pathname-defaults*)
     (loop for samples in (list (expt 90 3) (expt 120 3))
           for scale in (list 15 7.5d0)
@@ -963,7 +959,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 #+(or)
 (progn
   (let ((*default-pathname-defaults* #P"/home/paul/polymtl/phd/cellul-solid-gener-results/data/filling/")
-        (tpms #'cesogen/tpms:octo-surface))
+        (tpms #'cesogen/tpms:octo))
     (ensure-directories-exist *default-pathname-defaults*)
     (loop for samples in (list (expt 80 3) (expt 120 3))
           for scale in (list 9d-3 3d-3)
