@@ -11,6 +11,7 @@
                     (#:f #:cesogen/fields)
                     (#:serdes #:cesogen/serdes))
   (:import-from #:cesogen/contour #:contour #:polygonize/tmc)
+  (:import-from #:cesogen/tpms)
   (:import-from #:alexandria #:array-length)
   (:import-from #:try)
   (:import-from #:nibbles)
@@ -227,7 +228,7 @@
 (try:deftest test-contour/gyroid ()
   (try:is (check-mesh
            (mesh:make-uniform-mesh #(0 0 0 1 1 1) :dimensions #(40 40 40))
-           #'f:gyroid
+           #'cesogen/tpms:gyroid
            "plain-gyroid" :close-ends t))
   (try:is (check-mesh
            (mesh:make-uniform-mesh #(-1 -1 -1 1 1 1) :spacing #(0.03 0.03 0.03))

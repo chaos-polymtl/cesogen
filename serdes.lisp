@@ -570,7 +570,7 @@ This function is inlinable."
       (format t "Generating gyroid.~%")
       (cesogen:serialize
        (cesogen:contour (mesh:make-uniform-mesh #(-1 -1 -1 1 1 1) :dimensions #(150 150 150))
-                        #'cesogen:gyroid)
+                        #'cesogen/tpms:gyroid)
        stream)))
   (time (deserialize file)))
 #+(or) (delete-file #p"/tmp/gyroid.obj")

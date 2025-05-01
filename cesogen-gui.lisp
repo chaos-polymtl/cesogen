@@ -13,6 +13,7 @@
    (#:windowing #:org.shirakumo.alloy.windowing))
   (:import-from #:ltk)
   (:import-from #:cesogen)
+  (:import-from #:cesogen/tpms)
   (:import-from #:bt2))
 (in-package #:cesogen/gui)
 
@@ -76,7 +77,7 @@
    ;; Oh, I guess because it has to recompile the function each time.
    (cesogen:make-uniform-mesh #(-1 -1 -1 1 1 1) :spacing (make-array 3 :initial-element spacing))
    (if (uiop:string-prefix-p "SHELL-" (symbol-name kind))
-       (let ((fn (fdefinition (intern (subseq (symbol-name kind) 6) '#:cesogen))))
+       (let ((fn (fdefinition (intern (subseq (symbol-name kind) 6) '#:cesogen/tpms))))
          (cesogen:sdf-lambda (point)
            (cesogen:scale
             (cesogen:shell ((fn)) (() (* 2 (abs isovalue))))

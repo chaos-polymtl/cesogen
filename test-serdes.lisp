@@ -9,8 +9,8 @@
   (:use #:common-lisp)
   (:local-nicknames (#:mesh #:cesogen/mesh)
                     (#:contour #:cesogen/contour)
-                    (#:f #:cesogen/fields)
                     (#:serdes #:cesogen/serdes))
+  (:import-from #:cesogen/tpms)
   (:import-from #:try)
   (:import-from #:nibbles)
   (:import-from #:trivial-octet-streams)
@@ -96,7 +96,7 @@
 (defun gyroid ()
   (contour:contour
    (mesh:make-uniform-mesh #(-1 -1 -1 1 1 1) :dimensions #(20 20 20))
-   #'f:gyroid))
+   #'cesogen/tpms:gyroid))
 
 ;;;** Tests
 

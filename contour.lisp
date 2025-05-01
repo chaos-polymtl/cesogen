@@ -263,7 +263,7 @@ See @CESOGEN-CONTOUR.")
       (loop repeat (aref dimensions 1) do
         (setf (aref point 0) (aref origin 0))
         (loop repeat (aref dimensions 0) do
-          (setf (aref field i) (funcall #'cesogen/fields:gyroid point))
+          (setf (aref field i) (funcall #'cesogen/tpms:gyroid point))
           (incf i)
           (incf (aref point 0) (aref spacing 0)))
         (incf (aref point 1) (aref spacing 1)))
@@ -1474,7 +1474,7 @@ Indexed by `(+ (* case 16) + triangle)`.")
 (serdes:serialize
  (time
   (contour (mesh:make-uniform-mesh #(0 0 0 1 1 1) :dimensions #(40 40 40))
-           #'cesogen/fields:gyroid))
+           #'cesogen/tpms:gyroid))
  #P"/tmp/out.ply")
 
 #+(or)

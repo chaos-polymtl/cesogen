@@ -12,6 +12,7 @@
                     (#:f #:cesogen/fields)
                     (#:proximity #:cesogen/proximity)
                     (#:serdes #:cesogen/serdes)
+                    (#:tpms #:cesogen/tpms)
                     (#:examples #:cesogen/examples)
                     (#:f3d #:cesogen/contrib/f3d)
                     (#:tabular #:cesogen/contrib/tabular)
@@ -195,7 +196,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                  )
            #+(or) mesh
            (f::sdf-lambda* (point)
-             (f:intersection (f:offset (f:scale (f:gyroid) #(100 100 100))
+             (f:intersection (f:offset (f:scale (tpms:gyroid) #(100 100 100))
                                        0.5d0)
                              ((mesh-sdf))))))))
 
@@ -220,7 +221,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
          (mesh-sdf (proximity:distance-function mesh)))
     (setf *object-function* (f::sdf-lambda* (point)
                               (f:intersection
-                               (f:offset (f:scale (f:gyroid) #(100 100 100)) 0.5d0)
+                               (f:offset (f:scale (tpms:gyroid) #(100 100 100)) 0.5d0)
                                ((mesh-sdf))))
           *object-bounds* (mesh:bounds mesh))))
 #+(or)
@@ -285,9 +286,9 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
    (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
    (list
     (f::sdf-lambda* (point) (f:scale (f:ball) #(5 5 5)))
-    (f::sdf-lambda* (point) (f:scale (f:p-surface) #(4 4 4)))
-    (f::sdf-lambda* (point) (f:scale (f:d-surface) #(3.75 3.75 3.75)))
-    (f::sdf-lambda* (point) (f:scale (f:gyroid) #(1.25 1.25 1.25))))
+    (f::sdf-lambda* (point) (f:scale (tpms:p-surface) #(4 4 4)))
+    (f::sdf-lambda* (point) (f:scale (tpms:d-surface) #(3.75 3.75 3.75)))
+    (f::sdf-lambda* (point) (f:scale (tpms:gyroid) #(1.25 1.25 1.25))))
    :camera '(:position (25 20 20))))
 
 #+(or)                                  ; Old
@@ -298,8 +299,8 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
    (list
     (examples:bunny-function)
     (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0)))
-    (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
-    (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25))))))
+    (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
+    (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p-surface) 0.3d0) #(25 25 25))))))
 
 ;;;** Roundtrip serialization
 
@@ -355,7 +356,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                                   (f::sdf-lambda* (point)
                                     (f:intersection
                                      (f:scale (f:ball) #(4 4 4))
-                                     (f:scale (f:gyroid) #(4 4 4))))
+                                     (f:scale (tpms:gyroid) #(4 4 4))))
                                   :n 30)))
 #+(or)
 (tabular:serialize *dsv-client* *serialize-roundtrip-results* *standard-output*
@@ -386,7 +387,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                             (f::sdf-lambda* (point)
                               (f:intersection
                                (f:scale (f:ball) #(20 20 20))
-                               (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100))))
+                               (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100))))
                              :n 30))    ; On roundtrip-21 an artifact appears.
 
 ;;;** Direct serialization
@@ -438,9 +439,9 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                                (list (f::sdf-lambda* (point)
                                        (f:intersection (f:scale (f:ball) #(5 5 5))
                                                        (f:scale (f:box) #(4 4 4))))
-                                     (f::sdf-lambda* (point) (f:scale (f:p-surface) #(4 4 4)))
-                                     (f::sdf-lambda* (point) (f:scale (f:d-surface) #(3.75 3.75 3.75)))
-                                     (f::sdf-lambda* (point) (f:scale (f:gyroid) #(1.25 1.25 1.25)))))))
+                                     (f::sdf-lambda* (point) (f:scale (tpms:p-surface) #(4 4 4)))
+                                     (f::sdf-lambda* (point) (f:scale (tpms:d-surface) #(3.75 3.75 3.75)))
+                                     (f::sdf-lambda* (point) (f:scale (tpms:gyroid) #(1.25 1.25 1.25)))))))
 
 #+(or)
 (tabular:serialize *dsv-client* *serialize-direct-results* *standard-output*
@@ -524,9 +525,9 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
         (test-serialize-sequential (mesh:make-uniform-mesh #(-4 -4 -4 4 4 4) :dimensions #(130 130 130))
                                    (list (f::sdf-lambda* (point) (f:intersection (f:scale (f:ball) #(5 5 5))
                                                                                  (f:scale (f:box) #(4 4 4))))
-                                         (f::sdf-lambda* (point) (f:scale (f:p-surface) #(4 4 4)))
-                                         (f::sdf-lambda* (point) (f:scale (f:d-surface) #(3.75 3.75 3.75)))
-                                         (f::sdf-lambda* (point) (f:scale (f:gyroid) #(1.25 1.25 1.25)))))))
+                                         (f::sdf-lambda* (point) (f:scale (tpms:p-surface) #(4 4 4)))
+                                         (f::sdf-lambda* (point) (f:scale (tpms:d-surface) #(3.75 3.75 3.75)))
+                                         (f::sdf-lambda* (point) (f:scale (tpms:gyroid) #(1.25 1.25 1.25)))))))
 
 #+(or)
 (tabular:serialize *dsv-client* *serialize-sequential-results* *standard-output*
@@ -546,8 +547,8 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 (defvar *bunny-experiment-sdfs*
   (list (examples:bunny-function)
         (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0)))
-        (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
-        (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25)))))
+        (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
+        (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p-surface) 0.3d0) #(25 25 25)))))
 
 (defvar *timer* (benchmark:make-timer))
 
@@ -679,7 +680,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
     grid
     (sequential-intersection*
      grid (examples:bunny-function)
-     (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))))
+     (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))))
    #p"/tmp/seq.vtk"
    :format :text))
 
@@ -692,7 +693,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
       (f::sdf-lambda* (point)
         (f:intersection
          ((bunny-sdf))
-         (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100))))))
+         (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100))))))
    #p"/tmp/direct.vtk"
    :format :text))
 
@@ -727,8 +728,8 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
    (mesh:make-uniform-mesh (mesh:bounds (examples:bunny)) :dimensions #(100 100 100))
    (list (examples:bunny-function)
          (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0)))
-         (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
-         ;; (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25)))
+         (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
+         ;; (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p-surface) 0.3d0) #(25 25 25)))
          )))
 
 ;;; FIXME In the sequential experiment, there are artifacts that appear.
@@ -741,11 +742,11 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
     (compute-combinations
      (mesh:make-uniform-mesh (mesh:bounds (examples:bunny)) :dimensions #(50 50 50))
      (list (examples:bunny-function)
-           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
-           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
-           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
-           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))
-           (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100)))))))
+           (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
+           (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
+           (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
+           (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))
+           (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100)))))))
 
 #+(or)
 (progn
@@ -792,8 +793,8 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 ;;;** Debugging SDF combinations
 
 (defvar *bunny-ball* (f::sdf-lambda* (point) (f:move (f:offset (f:ball) 70d0) #(-60d0 0d0 100d0))))
-(defvar *bunny-gyroid* (f::sdf-lambda* (point) (f:scale (f:offset (f:gyroid) 0.5d0) #(100 100 100))))
-(defvar *bunny-p-surface* (f::sdf-lambda* (point) (f:scale (f:offset (f:p-surface) 0.3d0) #(25 25 25))))
+(defvar *bunny-gyroid* (f::sdf-lambda* (point) (f:scale (f:offset (tpms:gyroid) 0.5d0) #(100 100 100))))
+(defvar *bunny-p-surface* (f::sdf-lambda* (point) (f:scale (f:offset (tpms:p-surface) 0.3d0) #(25 25 25))))
 
 ;;;* Example figures
 
@@ -821,7 +822,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
                       (t #(60 60 60))))
         (tpms-name (serapeum:drop-suffix "-surface"
                                          (string-downcase (string tpms-kind))))
-        (tpms-fun (fdefinition (find-symbol (symbol-name tpms-kind) '#:cesogen/fields)))
+        (tpms-fun (fdefinition (find-symbol (symbol-name tpms-kind) '#:cesogen/tpms)))
         (*default-pathname-defaults* (asdf:system-relative-pathname
                                       "cesogen" "papers/cesogen/fig/showcase/")))
     (ensure-directories-exist *default-pathname-defaults*)
@@ -856,7 +857,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 (progn
   (cesogen/examples:download-armadillo)
   (let ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "papers/cesogen/fig/"))
-        (tpms #'cesogen/fields:octo-surface))
+        (tpms #'cesogen/tpms:octo-surface))
     (ensure-directories-exist *default-pathname-defaults*)
     (loop for samples in (list (expt 90 3) (expt 120 3))
           for scale in (list 15 7.5d0)
@@ -909,7 +910,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 (progn
   (cesogen/examples:download-bunny)
   (let ((*default-pathname-defaults* (asdf:system-relative-pathname "cesogen" "papers/cesogen/fig/"))
-        (tpms #'cesogen/fields:neovius))
+        (tpms #'cesogen/tpms:neovius))
     (ensure-directories-exist *default-pathname-defaults*)
     (loop for samples in (list (expt 90 3) (expt 120 3))
           for scale in (list 15 7.5d0)
@@ -962,7 +963,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 #+(or)
 (progn
   (let ((*default-pathname-defaults* #P"/home/paul/polymtl/phd/cellul-solid-gener-results/data/filling/")
-        (tpms #'cesogen/fields:octo-surface))
+        (tpms #'cesogen/tpms:octo-surface))
     (ensure-directories-exist *default-pathname-defaults*)
     (loop for samples in (list (expt 80 3) (expt 120 3))
           for scale in (list 9d-3 3d-3)
@@ -1012,7 +1013,7 @@ mesh, into the directory CL:*DEFAULT-PATHNAME-DEFAULTS*."
 #+(or)
 (progn
   (let ((*default-pathname-defaults* #P"/home/paul/polymtl/phd/cellul-solid-gener-results/data/filling/")
-        (tpms #'cesogen/fields:neovius))
+        (tpms #'cesogen/tpms:neovius))
     (ensure-directories-exist *default-pathname-defaults*)
     (loop for samples in (list (expt 80 3) (expt 120 3))
           for scale in (list 6.5d-2 3d-2)
