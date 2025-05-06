@@ -789,7 +789,7 @@ If they're missing or NIL, the operations are skipped."
                         (if (vectorp k) k (make-array 3 :initial-element k))
                         (let ((k2 (eval k2)))
                           (if (vectorp k2) k2 (make-array 3 :initial-element k2))))))
-            `(return-from scale (scale ,p ,f ,k))))))
+            (return-from scale `(scale ,p ,f ,k))))))
     (case p
       (:copy-point-p
        (or (not (and (constantp k) (pscale-identity-p-into k)))
